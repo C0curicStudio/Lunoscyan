@@ -457,7 +457,7 @@ struct LogView: View {
     var body: some View {
         List(log.entries.reversed()) { e in
             Text(e.line).font(.system(.caption, design: .monospaced))
-                .foregroundStyle(e.level == .error ? .red : e.level == .warn ? .orange : .primary)
+                .foregroundStyle(e.level == .error ? Color.red : e.level == .warn ? Color.orange : Color.primary)
         }
         .navigationTitle("日志")
         .toolbar {

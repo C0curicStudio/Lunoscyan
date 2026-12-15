@@ -3,6 +3,7 @@ import Foundation
 import UIKit
 import Photos
 import AVFoundation
+import ImageIO
 
 enum MediaKind: String, Codable, CaseIterable { case photo, video, audio
     var label: String { switch self { case .photo: return "照片"; case .video: return "视频"; case .audio: return "音频" } }

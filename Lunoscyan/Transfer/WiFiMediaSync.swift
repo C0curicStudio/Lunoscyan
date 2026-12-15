@@ -258,7 +258,8 @@ final class WiFiMediaSync: ObservableObject {
                 }
             }
             for _ in 0..<limit { addNext() }
-            while let (item, file) = try await group.next() {
+            while let result = try await group.next() {
+                let (item, file) = result
                 try Task.checkCancellation()
                 if let file {
                     library.add(fileAt: file, kind: item.kind, source: .wifi, suggestedName: item.fileName, remoteName: item.remote)
@@ -302,38 +303,19 @@ final class WiFiMediaSync: ObservableObject {
             try? FileManager.default.removeItem(at: partial)
         }
         var req = URLRequest(url: url)
+        req.timeoutInterval = 30
         req.setValue("close", forHTTPHeaderField: "Connection")
+        req.setValue("TSClient/1.0", forHTTPHeaderField: "User-Agent")
         if offset > 0 { req.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
         progress.currentFile = item.fileName
 
-        let (stream, resp) = try await session.bytes(for: req)
-        guard let http = resp as? HTTPURLResponse else { throw GlassesError.network("无响应") }
-        if http.statusCode == 200 && offset > 0 { offset = 0; try? FileManager.default.removeItem(at: partial) } // server ignored Range
-        guard http.statusCode == 200 || http.statusCode == 206 else { throw GlassesError.network("HTTP \(http.statusCode)：\(item.fileName)") }
-        let expected = http.expectedContentLength
-
-        if !FileManager.default.fileExists(atPath: partial.path) { FileManager.default.createFile(atPath: partial.path, contents: nil) }
-        let handle = try FileHandle(forWritingTo: partial)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-
-        var buffer = Data(); buffer.reserveCapacity(256 * 1024)
-        var received: Int64 = 0
-        for try await byte in stream {
-            buffer.append(byte)
-            if buffer.count >= 256 * 1024 {
-                try Task.checkCancellation()
-                try handle.write(contentsOf: buffer)
-                received += Int64(buffer.count)
-                progress.bytes += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
-            }
+        let result = try await ChunkedDownload.run(req, to: partial, resumeFrom: offset) { [weak self] delta in
+            Task { @MainActor in self?.progress.bytes += delta }
         }
-        if !buffer.isEmpty { try handle.write(contentsOf: buffer); received += Int64(buffer.count); progress.bytes += Int64(buffer.count) }
-        try handle.close()
-        if received == 0 && offset == 0 { throw GlassesError.network("\(item.fileName) 为空") }
-        if expected > 0 && received != expected { throw GlassesError.network("\(item.fileName) 不完整 \(received)/\(expected)") }
-
+        if result.received == 0 && result.startOffset == 0 { throw GlassesError.network("\(item.fileName) 为空") }
+        if result.expected > 0 && result.received != result.expected {
+            throw GlassesError.network("\(item.fileName) 不完整 \(result.received)/\(result.expected)")
+        }
         let done = partial.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         try FileManager.default.moveItem(at: partial, to: done)
         return done
@@ -342,5 +324,79 @@ final class WiFiMediaSync: ObservableObject {
     static func randomPassword() -> String {
         let chars = Array("abcdefghjkmnpqrstuvwxyz23456789")
         return String((0..<10).map { _ in chars.randomElement()! })
+    }
+}
+
+/// Streams an HTTP body to a file in large chunks (fast, low memory) and supports Range resume.
+final class ChunkedDownload: NSObject, URLSessionDataDelegate {
+    struct Result { let received: Int64; let expected: Int64; let startOffset: Int64 }
+
+    private let destination: URL
+    private var offset: Int64
+    private let onBytes: (Int64) -> Void
+    private var handle: FileHandle?
+    private var received: Int64 = 0
+    private var expected: Int64 = -1
+    private var continuation: CheckedContinuation<Result, Error>?
+    private var startOffset: Int64 = 0
+
+    private init(destination: URL, offset: Int64, onBytes: @escaping (Int64) -> Void) {
+        self.destination = destination; self.offset = offset; self.onBytes = onBytes
+    }
+
+    static func run(_ request: URLRequest, to file: URL, resumeFrom offset: Int64,
+                    onBytes: @escaping (Int64) -> Void) async throws -> Result {
+        let d = ChunkedDownload(destination: file, offset: offset, onBytes: onBytes)
+        let config = URLSessionConfiguration.ephemeral
+        config.allowsCellularAccess = false
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 3600
+        let session = URLSession(configuration: config, delegate: d, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let task = session.dataTask(with: request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                d.continuation = cont
+                task.resume()
+            }
+        } onCancel: { task.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 || http.statusCode == 206 else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            finish(.failure(GlassesError.network("HTTP \(code)")))
+            completionHandler(.cancel)
+            return
+        }
+        if http.statusCode == 200 { offset = 0; try? FileManager.default.removeItem(at: destination) } // Range ignored
+        startOffset = offset
+        expected = http.expectedContentLength
+        if !FileManager.default.fileExists(atPath: destination.path) { FileManager.default.createFile(atPath: destination.path, contents: nil) }
+        do {
+            handle = try FileHandle(forWritingTo: destination)
+            try handle?.seekToEnd()
+            completionHandler(.allow)
+        } catch {
+            finish(.failure(error)); completionHandler(.cancel)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        do { try handle?.write(contentsOf: data) } catch { finish(.failure(error)); dataTask.cancel(); return }
+        received += Int64(data.count)
+        onBytes(Int64(data.count))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        try? handle?.close(); handle = nil
+        if let error { finish(.failure(error)) } else { finish(.success(Result(received: received, expected: expected, startOffset: startOffset))) }
+    }
+
+    private func finish(_ r: Swift.Result<Result, Error>) {
+        guard let c = continuation else { return }
+        continuation = nil
+        c.resume(with: r)
     }
 }
