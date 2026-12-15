@@ -144,7 +144,9 @@ final class WiFiMediaSync: ObservableObject {
         for attempt in 1...3 where !configured {
             try Task.checkCancellation()
             do {
-                let cfg = try await glasses.request(TB.cmdConfigureWifi, wifiPayload, timeout: 15)
+                // Try one big frame first (fragmented requests are ignored by some glasses), then fragments.
+                let cfg = try await glasses.request(TB.cmdConfigureWifi, wifiPayload, timeout: attempt == 1 ? 6 : 12,
+                                                    singleFrame: attempt != 2)
                 guard TB.status(cfg.payload) == 0 else { throw GlassesError.status("配置眼镜 Wi-Fi", TB.status(cfg.payload) ?? -1) }
                 configured = true
             } catch let e as GlassesError {

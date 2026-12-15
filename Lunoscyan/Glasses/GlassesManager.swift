@@ -212,8 +212,10 @@ final class GlassesManager: NSObject, ObservableObject {
         }
     }
 
-    private func send(_ command: Int, _ payload: Data = Data()) async throws {
-        let enc = try TB.encode(command: command, payload: payload, maxPacket: packetSize, sequence: hostSeq)
+    private func send(_ command: Int, _ payload: Data = Data(), singleFrame: Bool = false) async throws {
+        var size = packetSize
+        if singleFrame { size = max(size, min(status.maxWrite, 260, payload.count + TB.headerSize)) }
+        let enc = try TB.encode(command: command, payload: payload, maxPacket: size, sequence: hostSeq)
         // Fragmented commands (Wi-Fi config etc.) go with acknowledged writes so no fragment is lost.
         let reliable = enc.frames.count > 1
         for f in enc.frames { try await write(f, reliable: reliable) }
@@ -223,13 +225,15 @@ final class GlassesManager: NSObject, ObservableObject {
 
     /// Sends a command and waits for its response frame.
     @discardableResult
-    func request(_ command: Int, _ payload: Data = Data(), timeout: Double? = nil) async throws -> TBFrame {
+    /// `singleFrame`: send the whole payload in one BLE write (bigger than the glasses' 20-byte packet)
+    /// instead of fragments; used for long commands such as the Wi-Fi config.
+    func request(_ command: Int, _ payload: Data = Data(), timeout: Double? = nil, singleFrame: Bool = false) async throws -> TBFrame {
         await requestLock.lock()
         defer { requestLock.unlock() }
         let t = timeout ?? settings.requestTimeoutSeconds
         return try await waitFrame(timeout: t, label: String(format: "0x%02X", command),
                                    where: { $0.type == .response && $0.command == command }) {
-            try await self.send(command, payload)
+            try await self.send(command, payload, singleFrame: singleFrame)
         }
     }
 
@@ -280,9 +284,9 @@ final class GlassesManager: NSObject, ObservableObject {
         status = GlassesStatus()
         status.maxWrite = peripheral?.maximumWriteValueLength(for: useWriteWithoutResponse ? .withoutResponse : .withResponse) ?? 20
         do {
-            // One round trip for every info field (was two), then the rest in the background.
-            let caps = try await requestInfo([TB.infoMaxPacket, TB.infoAiKit, TB.infoBattery, TB.infoFirmware, TB.infoModel,
-                                              TB.infoSerial, TB.infoVideoLimit, TB.infoWifiSupport])
+            // Each query must fit one 20-byte frame: these glasses ignore fragmented requests over BLE.
+            let caps = try await requestInfo([TB.infoMaxPacket, TB.infoAiKit, TB.infoBattery, TB.infoFirmware, TB.infoModel])
+            _ = try? await requestInfo([TB.infoSerial, TB.infoVideoLimit, TB.infoWifiSupport])
             if let size = caps[TB.infoMaxPacket]?.first.map(Int.init), size > TB.headerSize {
                 status.packetSize = size
                 packetSize = min(size, status.maxWrite, 260)
