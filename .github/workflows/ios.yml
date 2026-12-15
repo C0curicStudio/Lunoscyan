@@ -1,0 +1,49 @@
+name: Build iOS (unsigned ipa)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Lunoscyan.xcodeproj -scheme Lunoscyan \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*(deprecated|unused)|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/Lunoscyan.app
+
+      - name: Show errors
+        if: failure()
+        run: grep -E "error:" -A3 build.log | head -200
+
+      - name: Package ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Lunoscyan.app Payload/
+          zip -qry Lunoscyan.ipa Payload
+          ls -lh Lunoscyan.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lunoscyan-ipa
+          path: Lunoscyan.ipa
+          retention-days: 30

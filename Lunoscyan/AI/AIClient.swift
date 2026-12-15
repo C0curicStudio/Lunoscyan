@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: Apache-2.0
+import Foundation
+
+struct ChatMessage: Identifiable, Codable, Hashable {
+    enum Role: String, Codable { case user, assistant }
+    var id = UUID()
+    var role: Role
+    var text: String
+    /// JPEG attached to a user message (stored in the media library).
+    var imageFile: String?
+    var date = Date()
+    var source: String? // "glasses", "voice", "phone"
+    /// Shown in the chat instead of `text` (e.g. "📷 拍题" instead of the long prompt).
+    var display: String?
+}
+
+enum AIError: LocalizedError {
+    case noKey, http(Int, String), refused(String), empty
+    var errorDescription: String? {
+        switch self {
+        case .noKey: return "还没有填写 API Key（设置 → AI）"
+        case .http(let c, let m): return "AI 请求失败 \(c)：\(m)"
+        case .refused(let m): return "AI 拒绝回答：\(m)"
+        case .empty: return "AI 没有返回内容"
+        }
+    }
+}
+
+/// Claude Messages API (raw HTTP; Swift has no official SDK) or any OpenAI-compatible server.
+struct AIClient {
+    let settings: AppSettings
+
+    @MainActor init(settings: AppSettings = .shared) { self.settings = settings }
+
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 120
+        c.timeoutIntervalForResource = 600
+        return URLSession(configuration: c)
+    }()
+
+    /// Sends the conversation; `onDelta` receives streamed text. Returns the full answer.
+    @MainActor
+    func send(history: [ChatMessage], system: String? = nil, imageData: [UUID: Data] = [:],
+              onDelta: @escaping (String) -> Void = { _ in }) async throws -> String {
+        let key = settings.apiKey
+        guard !key.isEmpty || settings.aiProvider == "custom" else { throw AIError.noKey }
+        let turns = Array(history.suffix(max(1, settings.aiHistoryTurns)))
+        let sys = (system ?? settings.aiSystemPrompt) + settings.personalContext
+        if settings.aiProvider == "custom" {
+            return try await sendCustom(turns, system: sys, key: key, images: imageData, onDelta: onDelta)
+        }
+        if settings.aiProvider == "openai" {
+            return try await sendOpenAI(turns, system: sys, key: key, images: imageData, onDelta: onDelta)
+        }
+        return try await sendClaude(turns, system: sys, key: key, images: imageData, onDelta: onDelta)
+    }
+
+    // MARK: Claude
+
+    @MainActor
+    private func sendClaude(_ turns: [ChatMessage], system: String, key: String, images: [UUID: Data],
+                            onDelta: @escaping (String) -> Void) async throws -> String {
+        let base = settings.aiBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard let url = URL(string: base + "/v1/messages") else { throw AIError.http(0, "地址无效") }
+        var messages: [[String: Any]] = []
+        for m in turns {
+            var content: [[String: Any]] = []
+            if let img = images[m.id] {
+                content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg",
+                                                           "data": img.base64EncodedString()]])
+            }
+            content.append(["type": "text", "text": m.text.isEmpty ? "(图片)" : m.text])
+            messages.append(["role": m.role.rawValue, "content": content])
+        }
+        var body: [String: Any] = [
+            "model": model(hasImage: !images.isEmpty),
+            "max_tokens": settings.aiMaxTokens,
+            "system": system,
+            "messages": messages,
+            "stream": settings.aiStream,
+        ]
+        let effort = settings.aiEffort
+        if !effort.isEmpty && settings.aiModel.hasPrefix("claude-") && !settings.aiModel.contains("haiku-4") {
+            body["output_config"] = ["effort": effort]
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.setValue(key, forHTTPHeaderField: "x-api-key")
+        req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+        if settings.aiFallbacks && base.contains("api.anthropic.com") && Self.supportsFallbacks(settings.aiModel) {
+            req.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+            body["fallbacks"] = "default"
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        if settings.aiStream {
+            let (bytes, resp) = try await Self.session.bytes(for: req)
+            try await Self.check(resp, bytes: bytes)
+            var text = ""
+            var stop: String?
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data:") else { continue }
+                let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { continue }
+                switch obj["type"] as? String {
+                case "content_block_delta":
+                    if let d = obj["delta"] as? [String: Any], d["type"] as? String == "text_delta", let t = d["text"] as? String {
+                        text += t; onDelta(t)
+                    }
+                case "message_delta":
+                    if let d = obj["delta"] as? [String: Any], let s = d["stop_reason"] as? String { stop = s }
+                case "error":
+                    let msg = ((obj["error"] as? [String: Any])?["message"] as? String) ?? "流式错误"
+                    throw AIError.http(0, msg)
+                default: break
+                }
+            }
+            if stop == "refusal" && text.isEmpty { throw AIError.refused("请换个问法") }
+            if text.isEmpty { throw AIError.empty }
+            return text
+        } else {
+            let (data, resp) = try await Self.session.data(for: req)
+            try Self.check(resp, data: data)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if obj["stop_reason"] as? String == "refusal" { throw AIError.refused("请换个问法") }
+            let blocks = obj["content"] as? [[String: Any]] ?? []
+            let text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+            if text.isEmpty { throw AIError.empty }
+            onDelta(text)
+            return text
+        }
+    }
+
+    @MainActor private func model(hasImage: Bool) -> String {
+        hasImage && !settings.aiVisionModel.isEmpty ? settings.aiVisionModel : settings.aiModel
+    }
+
+    static func supportsFallbacks(_ model: String) -> Bool {
+        ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"].contains(model)
+    }
+
+    // MARK: OpenAI-compatible
+
+    @MainActor
+    private func sendOpenAI(_ turns: [ChatMessage], system: String, key: String, images: [UUID: Data],
+                            onDelta: @escaping (String) -> Void) async throws -> String {
+        let base = settings.aiBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard let url = URL(string: base + "/chat/completions") else { throw AIError.http(0, "地址无效") }
+        var messages: [[String: Any]] = [["role": "system", "content": system]]
+        for m in turns {
+            if let img = images[m.id] {
+                messages.append(["role": m.role.rawValue, "content": [
+                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + img.base64EncodedString()]],
+                    ["type": "text", "text": m.text.isEmpty ? "(图片)" : m.text],
+                ]])
+            } else {
+                messages.append(["role": m.role.rawValue, "content": m.text])
+            }
+        }
+        let body: [String: Any] = ["model": model(hasImage: !images.isEmpty), "messages": messages, "max_tokens": settings.aiMaxTokens,
+                                   "temperature": settings.aiTemperature, "stream": settings.aiStream]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        if settings.aiStream {
+            let (bytes, resp) = try await Self.session.bytes(for: req)
+            try await Self.check(resp, bytes: bytes)
+            var text = ""
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data:") else { continue }
+                let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if json == "[DONE]" { break }
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+                      let choice = (obj["choices"] as? [[String: Any]])?.first,
+                      let delta = choice["delta"] as? [String: Any], let t = delta["content"] as? String else { continue }
+                text += t; onDelta(t)
+            }
+            if text.isEmpty { throw AIError.empty }
+            return text
+        }
+        let (data, resp) = try await Self.session.data(for: req)
+        try Self.check(resp, data: data)
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let text = ((obj["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String ?? ""
+        if text.isEmpty { throw AIError.empty }
+        onDelta(text)
+        return text
+    }
+
+    // MARK: Your own server
+
+    /// Simple JSON contract for a server you run yourself (see README "自建服务器"):
+    /// POST {"system", "messages":[{"role","text","image_base64"?}], "model"} → {"text": "..."} or plain text.
+    @MainActor
+    private func sendCustom(_ turns: [ChatMessage], system: String, key: String, images: [UUID: Data],
+                            onDelta: @escaping (String) -> Void) async throws -> String {
+        guard let url = URL(string: settings.aiBaseURL.trimmingCharacters(in: .whitespaces)) else { throw AIError.http(0, "地址无效") }
+        let messages: [[String: Any]] = turns.map { m in
+            var o: [String: Any] = ["role": m.role.rawValue, "text": m.text]
+            if let img = images[m.id] { o["image_base64"] = img.base64EncodedString() }
+            return o
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 300
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["system": system, "messages": messages, "model": settings.aiModel])
+        let (data, resp) = try await Self.session.data(for: req)
+        try Self.check(resp, data: data)
+        let text: String
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            text = (obj["text"] as? String) ?? (obj["answer"] as? String) ?? (obj["result"] as? String) ?? ""
+        } else {
+            text = String(decoding: data, as: UTF8.self)
+        }
+        if text.isEmpty { throw AIError.empty }
+        onDelta(text)
+        return text
+    }
+
+    // MARK: Errors
+
+    private static func check(_ resp: URLResponse, data: Data) throws {
+        guard let http = resp as? HTTPURLResponse else { return }
+        guard (200..<300).contains(http.statusCode) else { throw AIError.http(http.statusCode, errorMessage(data)) }
+    }
+
+    private static func check(_ resp: URLResponse, bytes: URLSession.AsyncBytes) async throws {
+        guard let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) else { return }
+        var data = Data()
+        for try await b in bytes { data.append(b); if data.count > 8192 { break } }
+        throw AIError.http(http.statusCode, errorMessage(data))
+    }
+
+    private static func errorMessage(_ data: Data) -> String {
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let e = obj["error"] as? [String: Any], let m = e["message"] as? String { return m }
+            if let m = obj["message"] as? String { return m }
+        }
+        return String(decoding: data.prefix(300), as: UTF8.self)
+    }
+}

@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: Apache-2.0
+// Wi-Fi media import for TuneBuds glasses. Startup sequence ported from CyanBridge
+// TuneBudsFileStartup.kt / TuneBudsMediaSync.kt (Apache-2.0); iOS routes, resume, retries and
+// parallel downloads are new.
+import Foundation
+
+struct RemoteMedia: Hashable { let remote: String; let fileName: String; let kind: MediaKind }
+
+struct SyncProgress: Equatable {
+    var phase = "空闲"
+    var total = 0
+    var done = 0
+    var skipped = 0
+    var failed = 0
+    var bytes: Int64 = 0
+    var startedAt: Date?
+    var currentFile: String?
+    var lastError: String?
+    var running = false
+    var speedKBs: Double {
+        guard let s = startedAt else { return 0 }
+        let t = Date().timeIntervalSince(s); return t > 0 ? Double(bytes) / 1024 / t : 0
+    }
+}
+
+@MainActor
+final class WiFiMediaSync: ObservableObject {
+    static let shared = WiFiMediaSync()
+    @Published private(set) var progress = SyncProgress()
+
+    private let glasses = GlassesManager.shared
+    private let settings = AppSettings.shared
+    private let library = MediaLibrary.shared
+    private var task: Task<Void, Never>?
+    private var joinedSSID: String?
+
+    private lazy var session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 20
+        c.timeoutIntervalForResource = 30 * 60
+        c.httpMaximumConnectionsPerHost = 4
+        c.waitsForConnectivity = false
+        c.allowsCellularAccess = false // never send glasses traffic over cellular
+        c.httpAdditionalHeaders = ["User-Agent": "TSClient/1.0"]
+        return URLSession(configuration: c)
+    }()
+
+    var isRunning: Bool { progress.running }
+
+    func start(kinds: Set<MediaKind>, reason: String) {
+        guard !progress.running else { return }
+        task = Task { await run(kinds: kinds, reason: reason) }
+    }
+
+    func cancel() { task?.cancel() }
+
+    private func set(_ phase: String) { progress.phase = phase; Log.i("Sync", phase) }
+
+    private func run(kinds: Set<MediaKind>, reason: String) async {
+        progress = SyncProgress(phase: "准备（\(reason)）", startedAt: Date(), running: true)
+        LocalNetworkPermission.shared.request()
+        var usedBle = false
+        do {
+            let base: URL
+            if !settings.manualEndpoint.isEmpty, let u = URL(string: settings.manualEndpoint) {
+                base = normalize(u)
+            } else {
+                guard glasses.isReady else { throw GlassesError.notConnected }
+                usedBle = true
+                base = try await openFileManager()
+            }
+            set("读取文件列表 \(base.absoluteString)")
+            let list = try await fetchManifest(base)
+            var todo = list.filter { kinds.contains($0.kind) }
+            if settings.skipAlreadyDownloaded {
+                let before = todo.count
+                todo = todo.filter { !library.downloadedRemoteNames.contains($0.remote) }
+                progress.skipped = before - todo.count
+            }
+            if settings.smallestFirst {
+                let order: [MediaKind: Int] = [.photo: 0, .audio: 1, .video: 2]
+                todo.sort { order[$0.kind]! < order[$1.kind]! }
+            }
+            progress.total = todo.count
+            set(todo.isEmpty ? "没有新文件" : "下载 0/\(todo.count)")
+            try await downloadAll(todo, base: base)
+            set("完成：\(progress.done) 个，跳过 \(progress.skipped)，失败 \(progress.failed)")
+            TransferCoordinator.shared.markSynced()
+        } catch is CancellationError {
+            set("已取消")
+        } catch {
+            progress.lastError = error.localizedDescription
+            set("失败：\(error.localizedDescription)")
+        }
+        if usedBle { try? await glasses.closeCamera() }
+        if let ssid = joinedSSID { HotspotJoiner.leave(ssid: ssid); joinedSSID = nil }
+        progress.running = false
+        progress.currentFile = nil
+    }
+
+    // MARK: Startup over BLE (E6 + E7)
+
+    private func openFileManager() async throws -> URL {
+        await glasses.awaitPendingMediaCounts()
+        glasses.clearWifiState()
+        let route = settings.wifiRoute
+        let mode = settings.wifiModeOverride >= 0 ? settings.wifiModeOverride : (route == 0 ? 0 : 1)
+        let ssid: String, password: String
+        if route == 0 {
+            ssid = settings.hotspotSSID; password = settings.hotspotPassword
+            guard !ssid.isEmpty, !password.isEmpty else {
+                throw GlassesError.network("请先在 设置 → 传输 填写 iPhone 个人热点的名称和密码")
+            }
+            set("让眼镜连接 iPhone 个人热点「\(ssid)」（请保持个人热点开启）")
+        } else {
+            if settings.glassesApSSID.isEmpty { settings.glassesApSSID = "Lunoscyan_\(Int.random(in: 1000...9999))" }
+            if settings.glassesApPassword.count < 8 { settings.glassesApPassword = Self.randomPassword() }
+            ssid = settings.glassesApSSID; password = settings.glassesApPassword
+            set("让眼镜开启热点「\(ssid)」")
+        }
+
+        // Listen before E6/E7: the endpoint and state notifications can precede the replies.
+        var endpoint: String?
+        var wifiFailed: Int?
+        var enteredDownload = false
+        var dropped = false
+        let listener = glasses.addListener { f in
+            guard f.type == .notification else { return }
+            switch f.command {
+            case TB.cmdFileManager: endpoint = TB.string(f.payload)
+            case TB.cmdWifiState: if let s = TB.status(f.payload), [0, 4, 5].contains(s) { wifiFailed = s }
+            case TB.cmdWorkState:
+                let s = TB.status(f.payload)
+                if s == TB.workStateDownload { enteredDownload = true }
+                if s == TB.workStateConnected && enteredDownload { dropped = true }
+            default: break
+            }
+        }
+        defer { glasses.removeListener(listener) }
+
+        let cfg = try await glasses.request(TB.cmdConfigureWifi, TB.wifiPayload(mode: mode, ssid: ssid, password: password, channel: settings.wifiChannel))
+        guard TB.status(cfg.payload) == 0 else { throw GlassesError.status("配置眼镜 Wi-Fi", TB.status(cfg.payload) ?? -1) }
+
+        for attempt in 1...30 {
+            try Task.checkCancellation()
+            enteredDownload = false; dropped = false
+            let r = try await glasses.request(TB.cmdFileManager)
+            switch TB.status(r.payload) {
+            case 0:
+                let deadline = Date().addingTimeInterval(settings.fileManagerTimeout)
+                while endpoint == nil && !dropped && wifiFailed == nil && Date() < deadline {
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                }
+                if let s = wifiFailed { throw GlassesError.network("眼镜 Wi-Fi 失败（状态 \(s)）。检查热点名称/密码，并保持个人热点页面打开") }
+                if dropped { set("眼镜放弃了这次下载会话，重试 \(attempt)"); try await Task.sleep(nanoseconds: 1_000_000_000); continue }
+                guard let e = endpoint, let url = URL(string: e.hasPrefix("http") ? e : "http://\(e)") else {
+                    throw GlassesError.timeout("眼镜没有报告媒体服务器地址")
+                }
+                let base = normalize(url)
+                Log.i("Sync", "媒体服务器：\(base.absoluteString)")
+                if route == 1 {
+                    set("加入眼镜热点「\(ssid)」")
+                    if await HotspotJoiner.join(ssid: ssid, password: password) { joinedSSID = ssid }
+                    else { set("请到 设置 → Wi-Fi 手动连接「\(ssid)」（密码见 设置 → 传输），连上后自动继续") }
+                    try await waitReachable(base, timeout: 120)
+                } else {
+                    try await waitReachable(base, timeout: 30)
+                }
+                return base
+            case 1, 3, 5:
+                if attempt == 30 { throw GlassesError.busy("文件管理一直忙") }
+                set("眼镜忙，等待（\(attempt)）")
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+            case 4: throw GlassesError.status("启动文件管理（电量低）", 4)
+            case let s: throw GlassesError.status("启动文件管理", s ?? -1)
+            }
+        }
+        throw GlassesError.busy("眼镜反复放弃下载会话")
+    }
+
+    private func waitReachable(_ base: URL, timeout: Double) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        var req = URLRequest(url: base.appendingPathComponent("media.config"))
+        req.timeoutInterval = 4
+        while Date() < deadline {
+            try Task.checkCancellation()
+            if let (_, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse) != nil { return }
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        if LocalNetworkPermission.shared.state == .denied {
+            throw GlassesError.network("本地网络权限被拒绝：设置 → 隐私与安全性 → 本地网络 → 打开 Lunoscyan")
+        }
+        throw GlassesError.network("连不上眼镜 \(base.host ?? "")。确认手机和眼镜在同一网络，并关闭 VPN")
+    }
+
+    private func normalize(_ url: URL) -> URL {
+        var c = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        if c.port == nil { c.port = 8080 }
+        if !(c.path.hasSuffix("/")) { c.path += "/" }
+        return c.url!
+    }
+
+    // MARK: Manifest
+
+    private func fetchManifest(_ base: URL) async throws -> [RemoteMedia] {
+        for name in ["media.config", "vf_list.txt"] {
+            var req = URLRequest(url: base.appendingPathComponent(name))
+            req.setValue("close", forHTTPHeaderField: "Connection")
+            guard let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else { continue }
+            let items = Self.parseManifest(String(decoding: data, as: UTF8.self))
+            if !items.isEmpty { return items }
+        }
+        return []
+    }
+
+    static func parseManifest(_ body: String) -> [RemoteMedia] {
+        let headerPattern = try! NSRegularExpression(pattern: "^(Content-|Date:|Server:|Transfer-Encoding:|Connection:|Keep-Alive:|Accept|Cache-|Vary:|Set-Cookie:|Allow:)", options: .caseInsensitive)
+        let lines = body.components(separatedBy: .newlines).filter { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.uppercased().hasPrefix("HTTP/") { return false }
+            if t.contains(": ") && headerPattern.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil { return false }
+            return true
+        }
+        let trimmed = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        var names: [String] = []
+        if let data = trimmed.data(using: .utf8), let json = try? JSONSerialization.jsonObject(with: data) {
+            let arr = (json as? [Any]) ?? ((json as? [String: Any])?["files"] as? [Any]) ?? []
+            for v in arr {
+                if let s = v as? String { names.append(s) }
+                else if let o = v as? [String: Any], let n = o["name"] as? String { names.append(n) }
+            }
+        }
+        if names.isEmpty {
+            names = trimmed.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        var seen = Set<String>()
+        return names.compactMap { raw in
+            let remote = raw.replacingOccurrences(of: "\\", with: "/").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !remote.isEmpty, !remote.contains("../"), seen.insert(remote).inserted, let kind = MediaLibrary.kind(forRemote: remote) else { return nil }
+            var file = (remote as NSString).lastPathComponent
+            if kind == .video && !file.contains(".") { file += ".mp4" }
+            return RemoteMedia(remote: remote, fileName: file, kind: kind)
+        }
+    }
+
+    // MARK: Download (parallel, resumable, retried)
+
+    private func downloadAll(_ items: [RemoteMedia], base: URL) async throws {
+        let limit = max(1, min(4, settings.downloadConcurrency))
+        var index = 0
+        try await withThrowingTaskGroup(of: (RemoteMedia, URL?).self) { group in
+            func addNext() {
+                guard index < items.count else { return }
+                let item = items[index]; index += 1
+                group.addTask { [weak self] in
+                    guard let self else { return (item, nil) }
+                    return (item, await self.downloadWithRetry(item, base: base))
+                }
+            }
+            for _ in 0..<limit { addNext() }
+            while let (item, file) = try await group.next() {
+                try Task.checkCancellation()
+                if let file {
+                    library.add(fileAt: file, kind: item.kind, source: .wifi, suggestedName: item.fileName, remoteName: item.remote)
+                    progress.done += 1
+                } else {
+                    progress.failed += 1
+                }
+                progress.phase = "下载 \(progress.done + progress.failed)/\(progress.total)"
+                addNext()
+            }
+        }
+    }
+
+    private func downloadWithRetry(_ item: RemoteMedia, base: URL) async -> URL? {
+        let attempts = max(1, settings.downloadRetries + 1)
+        for a in 1...attempts {
+            if Task.isCancelled { return nil }
+            do { return try await download(item, base: base) } catch {
+                Log.w("Sync", "\(item.fileName) 第 \(a) 次失败：\(error.localizedDescription)")
+                progress.lastError = error.localizedDescription
+                try? await Task.sleep(nanoseconds: UInt64(pow(2.0, Double(a - 1)) * 1e9))
+            }
+        }
+        return nil
+    }
+
+    private func partialURL(_ item: RemoteMedia) -> URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("partial", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let safe = item.remote.replacingOccurrences(of: "/", with: "_")
+        return dir.appendingPathComponent(safe)
+    }
+
+    private func download(_ item: RemoteMedia, base: URL) async throws -> URL {
+        let url = item.remote.split(separator: "/").reduce(base) { $0.appendingPathComponent(String($1)) }
+        let partial = partialURL(item)
+        var offset: Int64 = 0
+        if settings.resumeDownloads, let attrs = try? FileManager.default.attributesOfItem(atPath: partial.path) {
+            offset = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        } else {
+            try? FileManager.default.removeItem(at: partial)
+        }
+        var req = URLRequest(url: url)
+        req.setValue("close", forHTTPHeaderField: "Connection")
+        if offset > 0 { req.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
+        progress.currentFile = item.fileName
+
+        let (stream, resp) = try await session.bytes(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw GlassesError.network("无响应") }
+        if http.statusCode == 200 && offset > 0 { offset = 0; try? FileManager.default.removeItem(at: partial) } // server ignored Range
+        guard http.statusCode == 200 || http.statusCode == 206 else { throw GlassesError.network("HTTP \(http.statusCode)：\(item.fileName)") }
+        let expected = http.expectedContentLength
+
+        if !FileManager.default.fileExists(atPath: partial.path) { FileManager.default.createFile(atPath: partial.path, contents: nil) }
+        let handle = try FileHandle(forWritingTo: partial)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+
+        var buffer = Data(); buffer.reserveCapacity(256 * 1024)
+        var received: Int64 = 0
+        for try await byte in stream {
+            buffer.append(byte)
+            if buffer.count >= 256 * 1024 {
+                try Task.checkCancellation()
+                try handle.write(contentsOf: buffer)
+                received += Int64(buffer.count)
+                progress.bytes += Int64(buffer.count)
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        if !buffer.isEmpty { try handle.write(contentsOf: buffer); received += Int64(buffer.count); progress.bytes += Int64(buffer.count) }
+        try handle.close()
+        if received == 0 && offset == 0 { throw GlassesError.network("\(item.fileName) 为空") }
+        if expected > 0 && received != expected { throw GlassesError.network("\(item.fileName) 不完整 \(received)/\(expected)") }
+
+        let done = partial.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try FileManager.default.moveItem(at: partial, to: done)
+        return done
+    }
+
+    static func randomPassword() -> String {
+        let chars = Array("abcdefghjkmnpqrstuvwxyz23456789")
+        return String((0..<10).map { _ in chars.randomElement()! })
+    }
+}

@@ -1,0 +1,23 @@
+Lunoscyan
+
+This product is a SwiftUI rewrite derived from CyanBridge
+(https://github.com/FerSaiyan/Alternative-HeyCyan-App-and-SDK), licensed under
+the Apache License, Version 2.0.
+
+The TuneBuds / AB Mate protocol code in Lunoscyan/Glasses was ported from the
+CyanBridge Kotlin sources (TuneBudsProtocol.kt, TuneBudsSession.kt,
+TuneBudsPhotoAssembler.kt, TuneBudsFileStartup.kt, TuneBudsMediaSync.kt) and
+modified: rewritten in Swift, adapted to CoreBluetooth and iOS networking.
+
+No vendor SDKs, binaries or model weights from CyanBridge are included.
+
+Original CyanBridge NOTICE:
+
+  CyanBridge
+
+  The Apache License, Version 2.0 applies to the original CyanBridge source code
+  and documentation in this repository unless a more specific license notice
+  applies.
+
+  Third-party code, SDKs, binaries, documentation, and model artifacts keep their
+  original licenses or vendor terms.
