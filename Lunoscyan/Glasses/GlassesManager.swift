@@ -149,6 +149,14 @@ final class GlassesManager: NSObject, ObservableObject {
         settings.lastPeripheralId = ""
     }
 
+    /// "重新连接" button: drop the current link (if any) and connect to the last glasses again.
+    func reconnect() {
+        userDisconnected = false
+        if let p = peripheral, p.state != .disconnected { central.cancelPeripheralConnection(p) }
+        peripheral = nil
+        reconnectLast()
+    }
+
     private func reconnectLast() {
         guard settings.autoReconnect, !userDisconnected, peripheral?.state != .connected else { return }
         let connected = central.retrieveConnectedPeripherals(withServices: [CBUUID(string: TB.serviceUUID)])
@@ -285,8 +293,11 @@ final class GlassesManager: NSObject, ObservableObject {
         status.maxWrite = peripheral?.maximumWriteValueLength(for: useWriteWithoutResponse ? .withoutResponse : .withResponse) ?? 20
         do {
             // Each query must fit one 20-byte frame: these glasses ignore fragmented requests over BLE.
-            let caps = try await requestInfo([TB.infoMaxPacket, TB.infoAiKit, TB.infoBattery, TB.infoFirmware, TB.infoModel])
-            _ = try? await requestInfo([TB.infoSerial, TB.infoVideoLimit, TB.infoWifiSupport])
+            // Same order as the TuneBuds reference session: capabilities, battery, version, limits.
+            let caps = try await requestInfo([TB.infoMaxPacket, TB.infoAiKit])
+            _ = try? await requestInfo([TB.infoBattery])
+            _ = try? await requestInfo([TB.infoFirmware, TB.infoModel, TB.infoSerial])
+            _ = try? await requestInfo([TB.infoVideoLimit, TB.infoWifiSupport])
             if let size = caps[TB.infoMaxPacket]?.first.map(Int.init), size > TB.headerSize {
                 status.packetSize = size
                 packetSize = min(size, status.maxWrite, 260)

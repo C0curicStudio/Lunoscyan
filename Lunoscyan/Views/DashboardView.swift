@@ -59,27 +59,31 @@ struct DashboardView: View {
     }
 
     private var connectionSection: some View {
-        Section {
-            HStack {
-                Image(systemName: glasses.isReady ? "eyeglasses" : "eyeglasses.slash")
-                    .font(.title2).foregroundStyle(glasses.isReady ? Color.accentColor : .secondary)
-                VStack(alignment: .leading) {
-                    Text(glasses.connectedName ?? "xk one Pro / TuneBuds").font(.headline)
-                    Text(linkText).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if let b = glasses.status.battery {
-                    Label("\(b)%", systemImage: glasses.status.charging ? "battery.100.bolt" : batteryIcon(b))
-                        .font(.subheadline.monospacedDigit())
-                }
+        Group {
+            Section {
+                StatusHero(linkText: linkText)
             }
-            if !glasses.isReady {
-                Button("扫描并连接眼镜") { showScan = true }
-            } else {
-                Button("断开", role: .destructive) { glasses.disconnect() }
-            }
-            if let e = glasses.status.lastError {
-                Text(e).font(.caption).foregroundStyle(.red)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+
+            Section("连接") {
+                GlassRow(spacing: 10) {
+                    Button { showScan = true } label: {
+                        Label("扫描", systemImage: "magnifyingglass").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .glassButton(prominent: true)
+                    Button { glasses.reconnect() } label: {
+                        Label("重新连接", systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .glassButton()
+                }
+                if glasses.isReady || glasses.link == .connecting || glasses.link == .discovering {
+                    Button(role: .destructive) { glasses.disconnect() } label: {
+                        Text("断开连接").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .glassButton()
+                    .tint(.red)
+                }
             }
         }
     }
@@ -93,7 +97,7 @@ struct DashboardView: View {
         case .idle: return "待命：对眼镜说唤醒词或按 AI 键"
         case .listening: return "正在听…"
         case .capturing: return "蓝牙拍照中…"
-        case .thinking: return "Claude 思考中…"
+        case .thinking: return "AI 思考中…"
         case .speaking: return "正在朗读答案"
         case .error(let m): return m
         }
@@ -125,11 +129,9 @@ struct DashboardView: View {
     private var statusSection: some View {
         Section("状态") {
             LabeledContent("型号", value: glasses.status.model ?? "-")
+            if let s = glasses.status.serial { LabeledContent("序列号", value: s) }
             LabeledContent("固件", value: glasses.status.firmware ?? "-")
             if let c = glasses.status.coprocessor { LabeledContent("相机", value: c) }
-            if let c = glasses.status.counts {
-                LabeledContent("眼镜里", value: "照片 \(c.images) · 视频 \(c.videos) · 音频 \(c.audio)")
-            }
             if let s = glasses.status.storage {
                 LabeledContent("存储", value: "已用 \(s.usedMiB) MB · 剩余 \(s.freeMiB) MB")
             }
