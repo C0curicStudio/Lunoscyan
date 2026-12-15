@@ -362,7 +362,7 @@ struct TransferSettingsView: View {
             }
 
             Section("下载优化") {
-                Stepper("并行下载 \(settings.downloadConcurrency) 个", value: $settings.downloadConcurrency, in: 1...4)
+                Stepper("并行下载 \(settings.downloadConcurrency) 个", value: $settings.downloadConcurrency, in: 1...6)
                 Stepper("失败重试 \(settings.downloadRetries) 次", value: $settings.downloadRetries, in: 0...8)
                 Toggle("断点续传", isOn: $settings.resumeDownloads)
                 Toggle("跳过已下载", isOn: $settings.skipAlreadyDownloaded)

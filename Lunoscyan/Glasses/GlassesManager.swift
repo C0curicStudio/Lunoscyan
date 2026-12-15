@@ -114,7 +114,11 @@ final class GlassesManager: NSObject, ObservableObject {
         }
     }
 
+    /// Set on first launch: connect to the first TuneBuds glasses the scan finds.
+    private var autoConnectFirst = false
+
     func stopScan() {
+        autoConnectFirst = false
         central.stopScan()
         if link == .scanning { link = .idle }
     }
@@ -146,10 +150,21 @@ final class GlassesManager: NSObject, ObservableObject {
     }
 
     private func reconnectLast() {
-        guard settings.autoReconnect, !userDisconnected, let id = UUID(uuidString: settings.lastPeripheralId) else { return }
-        if let p = central.retrievePeripherals(withIdentifiers: [id]).first {
-            peripheralsById[id] = p
-            connect(id)
+        guard settings.autoReconnect, !userDisconnected, peripheral?.state != .connected else { return }
+        let connected = central.retrieveConnectedPeripherals(withServices: [CBUUID(string: TB.serviceUUID)])
+        if let id = UUID(uuidString: settings.lastPeripheralId) {
+            // Known glasses: connect straight away (no scan); instant if iOS already holds the link.
+            if let p = connected.first(where: { $0.identifier == id }) ?? central.retrievePeripherals(withIdentifiers: [id]).first {
+                peripheralsById[id] = p
+                connect(id)
+            }
+        } else if let p = connected.first {
+            // First run, glasses already paired for audio: take them without scanning.
+            peripheralsById[p.identifier] = p
+            connect(p.identifier)
+        } else {
+            autoConnectFirst = true
+            startScan()
         }
     }
 
@@ -262,7 +277,9 @@ final class GlassesManager: NSObject, ObservableObject {
         status = GlassesStatus()
         status.maxWrite = peripheral?.maximumWriteValueLength(for: useWriteWithoutResponse ? .withoutResponse : .withResponse) ?? 20
         do {
-            let caps = try await requestInfo([TB.infoMaxPacket, TB.infoAiKit])
+            // One round trip for every info field (was two), then the rest in the background.
+            let caps = try await requestInfo([TB.infoMaxPacket, TB.infoAiKit, TB.infoBattery, TB.infoFirmware, TB.infoModel,
+                                              TB.infoSerial, TB.infoVideoLimit, TB.infoWifiSupport])
             if let size = caps[TB.infoMaxPacket]?.first.map(Int.init), size > TB.headerSize {
                 status.packetSize = size
                 packetSize = min(size, status.maxWrite, 260)
@@ -272,13 +289,10 @@ final class GlassesManager: NSObject, ObservableObject {
             }
             status.negotiatedPacket = packetSize
             Log.i("TB", "包长：眼镜 \(status.packetSize)，iOS 最大写入 \(status.maxWrite)，使用 \(packetSize)")
-            try await requestInfo([TB.infoBattery, TB.infoFirmware, TB.infoModel, TB.infoSerial,
-                                   TB.infoVideoLimit, TB.infoWifiSupport])
-            if let type = try? await request(TB.cmdCameraCoprocessorInfo) { status.cameraCoprocessorType = TB.status(type.payload) }
-            _ = try? await request(TB.cmdCoprocessorVersion)
             if settings.syncTimeOnConnect { try? await syncTime() }
-            try? await refreshCounts()
             if let ws = try? await request(TB.cmdWorkState) { status.workState = TB.status(ws.payload) }
+            try? await refreshCounts()
+            if let type = try? await request(TB.cmdCameraCoprocessorInfo) { status.cameraCoprocessorType = TB.status(type.payload) }
             Log.i("TB", "初始化完成：\(status.model ?? "?") 固件 \(status.firmware ?? "?") 电量 \(status.battery.map(String.init) ?? "?")%")
         } catch {
             status.lastError = "初始化失败：\(error.localizedDescription)"
@@ -559,6 +573,12 @@ extension GlassesManager: CBCentralManagerDelegate, CBPeripheralDelegate {
             if !filter.isEmpty && !lower.contains(filter) { return }
             if !isTB && (!self.settings.showAllBleDevices || name.isEmpty) { return }
             self.peripheralsById[peripheral.identifier] = peripheral
+            if isTB && (self.autoConnectFirst || peripheral.identifier.uuidString == self.settings.lastPeripheralId)
+                && self.link == .scanning {
+                self.autoConnectFirst = false
+                self.connect(peripheral.identifier)
+                return
+            }
             self.upsert(DiscoveredGlasses(id: peripheral.identifier, name: name.isEmpty ? "未命名" : name, rssi: rssi,
                                           isTuneBuds: isTB, alreadyConnected: false))
         }
@@ -591,8 +611,8 @@ extension GlassesManager: CBCentralManagerDelegate, CBPeripheralDelegate {
             self.writeReadyWaiters.removeAll()
             self.resolveReady(false)
             if !self.userDisconnected && self.settings.autoReconnect {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                self.central.connect(peripheral, options: nil)
+                // A pending connect never times out: iOS links the moment the glasses are back in range.
+                self.central.connect(peripheral, options: [CBConnectPeripheralOptionNotifyOnDisconnectionKey: true])
                 self.link = .connecting
             }
         }

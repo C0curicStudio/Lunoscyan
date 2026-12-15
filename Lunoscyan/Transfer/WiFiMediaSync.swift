@@ -38,7 +38,7 @@ final class WiFiMediaSync: ObservableObject {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 20
         c.timeoutIntervalForResource = 30 * 60
-        c.httpMaximumConnectionsPerHost = 4
+        c.httpMaximumConnectionsPerHost = 6
         c.waitsForConnectivity = false
         c.allowsCellularAccess = false // never send glasses traffic over cellular
         c.httpAdditionalHeaders = ["User-Agent": "TSClient/1.0"]
@@ -149,10 +149,10 @@ final class WiFiMediaSync: ObservableObject {
             case 0:
                 let deadline = Date().addingTimeInterval(settings.fileManagerTimeout)
                 while endpoint == nil && !dropped && wifiFailed == nil && Date() < deadline {
-                    try await Task.sleep(nanoseconds: 200_000_000)
+                    try await Task.sleep(nanoseconds: 100_000_000)
                 }
                 if let s = wifiFailed { throw GlassesError.network("眼镜 Wi-Fi 失败（状态 \(s)）。检查热点名称/密码，并保持个人热点页面打开") }
-                if dropped { set("眼镜放弃了这次下载会话，重试 \(attempt)"); try await Task.sleep(nanoseconds: 1_000_000_000); continue }
+                if dropped { set("眼镜放弃了这次下载会话，重试 \(attempt)"); try await Task.sleep(nanoseconds: 500_000_000); continue }
                 guard let e = endpoint, let url = URL(string: e.hasPrefix("http") ? e : "http://\(e)") else {
                     throw GlassesError.timeout("眼镜没有报告媒体服务器地址")
                 }
@@ -170,7 +170,7 @@ final class WiFiMediaSync: ObservableObject {
             case 1, 3, 5:
                 if attempt == 30 { throw GlassesError.busy("文件管理一直忙") }
                 set("眼镜忙，等待（\(attempt)）")
-                try await Task.sleep(nanoseconds: 1_000_000_000)
+                try await Task.sleep(nanoseconds: 500_000_000)
             case 4: throw GlassesError.status("启动文件管理（电量低）", 4)
             case let s: throw GlassesError.status("启动文件管理", s ?? -1)
             }
@@ -181,11 +181,11 @@ final class WiFiMediaSync: ObservableObject {
     private func waitReachable(_ base: URL, timeout: Double) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         var req = URLRequest(url: base.appendingPathComponent("media.config"))
-        req.timeoutInterval = 4
+        req.timeoutInterval = 2
         while Date() < deadline {
             try Task.checkCancellation()
             if let (_, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse) != nil { return }
-            try await Task.sleep(nanoseconds: 1_000_000_000)
+            try await Task.sleep(nanoseconds: 250_000_000)
         }
         if LocalNetworkPermission.shared.state == .denied {
             throw GlassesError.network("本地网络权限被拒绝：设置 → 隐私与安全性 → 本地网络 → 打开 Lunoscyan")
@@ -246,7 +246,7 @@ final class WiFiMediaSync: ObservableObject {
     // MARK: Download (parallel, resumable, retried)
 
     private func downloadAll(_ items: [RemoteMedia], base: URL) async throws {
-        let limit = max(1, min(4, settings.downloadConcurrency))
+        let limit = max(1, min(6, settings.downloadConcurrency))
         var index = 0
         try await withThrowingTaskGroup(of: (RemoteMedia, URL?).self) { group in
             func addNext() {
@@ -280,7 +280,7 @@ final class WiFiMediaSync: ObservableObject {
             do { return try await download(item, base: base) } catch {
                 Log.w("Sync", "\(item.fileName) 第 \(a) 次失败：\(error.localizedDescription)")
                 progress.lastError = error.localizedDescription
-                try? await Task.sleep(nanoseconds: UInt64(pow(2.0, Double(a - 1)) * 1e9))
+                try? await Task.sleep(nanoseconds: UInt64(pow(2.0, Double(a - 1)) * 4e8))
             }
         }
         return nil
