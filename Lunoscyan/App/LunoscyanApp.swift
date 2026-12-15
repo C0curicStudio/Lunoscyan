@@ -12,6 +12,7 @@ struct LunoscyanApp: App {
         _ = TransferCoordinator.shared
         _ = Assistant.shared
         RemoteConfig.shared.refresh(force: true)
+        WebModuleStore.shared.refresh(force: true)
     }
 
     var body: some Scene {
@@ -23,7 +24,7 @@ struct LunoscyanApp: App {
                 .preferredColorScheme(settings.preferredScheme)
                 .onChange(of: scenePhase) { _, phase in
                     TransferCoordinator.shared.setForeground(phase == .active)
-                    if phase == .active { RemoteConfig.shared.refresh() }
+                    if phase == .active { RemoteConfig.shared.refresh(); WebModuleStore.shared.refresh() }
                 }
         }
     }
@@ -32,6 +33,7 @@ struct LunoscyanApp: App {
 struct RootView: View {
     @State private var tab = "glasses"
     @ObservedObject private var remote = RemoteConfig.shared
+    @ObservedObject private var web = WebModuleStore.shared
     @EnvironmentObject private var settings: AppSettings
 
     var body: some View {
@@ -52,8 +54,12 @@ struct RootView: View {
         case "assistant": ChatView()
         case "media": GalleryView()
         case "recordings": RecordingsView()
+        case "modules": WebModulesHome()
         case "settings": SettingsView()
-        default: DashboardView()
+        default:
+            if id.hasPrefix("web:"), let m = web.module(String(id.dropFirst(4))) {
+                NavigationStack { WebModuleView(module: m) }
+            } else { DashboardView() }
         }
     }
 
@@ -63,7 +69,10 @@ struct RootView: View {
         case "media": return ("媒体", "photo.on.rectangle")
         case "recordings": return ("录音", "waveform")
         case "settings": return ("设置", "gearshape")
-        default: return ("眼镜", "eyeglasses")
+        case "modules": return ("模块", "square.grid.2x2")
+        default:
+            if id.hasPrefix("web:"), let m = web.module(String(id.dropFirst(4))) { return (m.title, m.icon) }
+            return ("眼镜", "eyeglasses")
         }
     }
 

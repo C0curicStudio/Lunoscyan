@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "modules": [
+    {
+      "id": "toolbox",
+      "title": "学习工具箱",
+      "icon": "graduationcap",
+      "entry": "toolbox/index.html",
+      "files": ["toolbox/index.html"],
+      "tab": false
+    }
+  ],
+  "shared": []
+}

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>学习工具箱</title>
+<style>
+  :root { color-scheme: light dark; --a: var(--luno-accent, #2BB3C0); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; padding: 16px 16px 120px; font: 16px/1.5 -apple-system, "PingFang SC", sans-serif; background: transparent; color: CanvasText; }
+  h2 { font-size: 15px; font-weight: 600; opacity: .6; margin: 22px 4px 8px; }
+  .card { border-radius: 22px; padding: 16px; margin-bottom: 12px;
+          background: color-mix(in srgb, Canvas 70%, transparent);
+          backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
+          border: 1px solid color-mix(in srgb, CanvasText 10%, transparent);
+          box-shadow: 0 8px 30px rgba(0,0,0,.08); animation: pop .4s cubic-bezier(.2,.9,.3,1.2) both; }
+  @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+  .row { display: flex; gap: 10px; }
+  button { flex: 1; border: 0; border-radius: 16px; padding: 14px 10px; font: inherit; font-weight: 600;
+           color: var(--a); background: color-mix(in srgb, var(--a) 14%, transparent);
+           transition: transform .15s cubic-bezier(.3,1.6,.5,1), filter .15s; }
+  button:active { transform: scale(.94); filter: brightness(1.1); }
+  button.primary { color: white; background: var(--a); }
+  textarea, input { width: 100%; border-radius: 14px; border: 1px solid color-mix(in srgb, CanvasText 15%, transparent);
+                    padding: 12px; font: inherit; background: transparent; color: inherit; }
+  .out { white-space: pre-wrap; margin-top: 12px; min-height: 1em; }
+  .muted { opacity: .6; font-size: 14px; }
+  .flash { text-align: center; font-size: 28px; font-weight: 700; padding: 28px 8px; cursor: pointer; perspective: 600px; }
+  .flash .inner { transition: transform .45s cubic-bezier(.3,1.3,.5,1); transform-style: preserve-3d; }
+  .flash.flip .inner { transform: rotateY(180deg); }
+  .flash .back { transform: rotateY(180deg); font-size: 20px; font-weight: 500; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 13px;
+          background: color-mix(in srgb, var(--a) 16%, transparent); color: var(--a); }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <div class="row" style="align-items:center;justify-content:space-between">
+    <b>眼镜</b><span id="status" class="pill">…</span>
+  </div>
+</div>
+
+<h2>拍题 / 问 AI</h2>
+<div class="card">
+  <textarea id="q" rows="2" placeholder="问点什么（留空 = 讲这道题）"></textarea>
+  <div class="row" style="margin-top:10px">
+    <button class="primary" onclick="snap()">📷 拍题</button>
+    <button onclick="askText()">💬 提问</button>
+    <button onclick="voice()">🎙️ 说</button>
+  </div>
+  <div id="ans" class="out muted">答案会显示在这里，也可以朗读。</div>
+  <div class="row" style="margin-top:10px">
+    <button onclick="luno.voice.speak(document.getElementById('ans').textContent)">🔊 朗读</button>
+    <button onclick="saveNote()">📝 存笔记</button>
+  </div>
+</div>
+
+<h2>法语单词卡</h2>
+<div class="card">
+  <div id="flash" class="flash" onclick="flip()"><div class="inner"><div id="front">…</div></div></div>
+  <div class="row">
+    <button onclick="next(false)">还不会</button>
+    <button class="primary" onclick="next(true)">记住了</button>
+    <button onclick="say()">🔊</button>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <input id="newWord" placeholder="添加：bonjour = 你好">
+  </div>
+  <div class="muted" style="margin-top:6px" id="deckInfo"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const DEFAULT = [["bonjour","你好"],["merci","谢谢"],["l'école","学校"],["apprendre","学习"],["la question","问题"],["la réponse","答案"]];
+let deck = [], cur = 0, flipped = false;
+
+async function init() {
+  if (!window.luno) { $('status').textContent = '请在 App 里打开'; return; }
+  refreshStatus();
+  luno.on('status', refreshStatus);
+  luno.on('ai.delta', d => { if (d.requestId === 'tb') $('ans').textContent += d.text; });
+  deck = (await luno.store.get('deck')) || DEFAULT.map(([f, z]) => ({f, z, ok: 0}));
+  show();
+  $('newWord').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const [f, z] = e.target.value.split('=').map(s => s && s.trim());
+    if (f && z) { deck.push({f, z, ok: 0}); save(); e.target.value = ''; luno.haptic('success'); show(); }
+  });
+}
+
+async function refreshStatus() {
+  const s = await luno.glasses.status();
+  $('status').textContent = s.ready ? `已连接 · ${s.battery ?? '?'}%` : '未连接';
+}
+
+async function run(p) {
+  $('ans').classList.remove('muted'); $('ans').textContent = '';
+  try { const a = await p; if (!$('ans').textContent) $('ans').textContent = a; luno.haptic('success'); }
+  catch (e) { $('ans').textContent = '出错：' + e.message; luno.haptic('error'); }
+}
+function snap() {
+  const q = $('q').value.trim() || '这是我眼镜拍到的一道题。先给答案，再用不超过五步讲清思路。';
+  $('ans').textContent = '拍照中…';
+  run(luno.ai.ask(q, {capture: true, stream: true, requestId: 'tb'}));
+}
+function askText() {
+  const q = $('q').value.trim(); if (!q) return;
+  run(luno.ai.ask(q, {stream: true, requestId: 'tb'}));
+}
+async function voice() {
+  $('ans').textContent = '正在听…';
+  const t = await luno.voice.listen({maxSeconds: 12});
+  if (!t) { $('ans').textContent = '没听清'; return; }
+  $('q').value = t; askText();
+}
+function saveNote() { luno.notes.add($('q').value || '工具箱', $('ans').textContent, ['工具箱']); luno.haptic('success'); }
+
+function save() { luno.store.set('deck', deck); }
+function show() {
+  if (!deck.length) return;
+  deck.sort((a, b) => a.ok - b.ok);
+  const c = deck[cur % deck.length];
+  flipped = false; $('flash').classList.remove('flip');
+  $('flash').querySelector('.inner').innerHTML = `<div>${c.f}</div>`;
+  $('deckInfo').textContent = `共 ${deck.length} 个，已掌握 ${deck.filter(d => d.ok >= 3).length} 个`;
+}
+function flip() {
+  const c = deck[cur % deck.length]; flipped = !flipped;
+  $('flash').classList.toggle('flip', flipped);
+  $('flash').querySelector('.inner').innerHTML = flipped ? `<div class="back">${c.z}</div>` : `<div>${c.f}</div>`;
+  luno.haptic();
+}
+function next(known) {
+  const c = deck[cur % deck.length]; c.ok = Math.max(0, c.ok + (known ? 1 : -1));
+  cur++; save(); show();
+}
+function say() { luno.voice.speak(deck[cur % deck.length].f); }
+
+init();
+</script>
+</body>
+</html>

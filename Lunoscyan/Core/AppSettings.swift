@@ -56,6 +56,9 @@ final class AppSettings: ObservableObject {
     @Published var instantPhotoSync: Bool { didSet { d.set(instantPhotoSync, forKey: "instantPhotoSync") } }
     @Published var showTabLabels: Bool { didSet { d.set(showTabLabels, forKey: "showTabLabels") } }
     @Published var glassStyle: Bool { didSet { d.set(glassStyle, forKey: "glassStyle") } }
+    @Published var webModulesEnabled: Bool { didSet { d.set(webModulesEnabled, forKey: "webModulesEnabled") } }
+    @Published var webBaseURL: String { didSet { d.set(webBaseURL, forKey: "webBaseURL") } }
+    @Published var webInspectable: Bool { didSet { d.set(webInspectable, forKey: "webInspectable") } }
     @Published var remoteConfigEnabled: Bool { didSet { d.set(remoteConfigEnabled, forKey: "remoteConfigEnabled") } }
     @Published var remoteConfigURL: String { didSet { d.set(remoteConfigURL, forKey: "remoteConfigURL") } }
     @Published var idleSeconds: Double { didSet { d.set(idleSeconds, forKey: "idleSeconds") } }
@@ -162,7 +165,7 @@ final class AppSettings: ObservableObject {
             "resumeDownloads": true, "skipAlreadyDownloaded": true,
             "syncPhotosOverWifi": true, "syncVideosOverWifi": true, "syncAudioOverWifi": true, "smallestFirst": true,
             "idleAutoSync": true, "instantPhotoSync": true, "autoEnhancePhotos": true, "aiPhotoPrep": true, "showTabLabels": false, "glassStyle": true,
-            "remoteConfigEnabled": true, "remoteConfigURL": RemoteConfig.defaultURL, "idleSeconds": 20.0, "idleOnlyWhenCharging": false, "idleMinGlassesBattery": 30,
+            "remoteConfigEnabled": true, "webModulesEnabled": true, "webBaseURL": WebModuleStore.defaultBase, "webInspectable": false, "remoteConfigURL": RemoteConfig.defaultURL, "idleSeconds": 20.0, "idleOnlyWhenCharging": false, "idleMinGlassesBattery": 30,
             "idleMinPending": 1,
             "aiProvider": "anthropic", "aiBaseURL": "https://api.anthropic.com", "aiModel": "claude-opus-5-5",
             "aiMaxTokens": 4096, "aiEffort": "medium", "aiFallbacks": true, "aiTemperature": 0.7, "aiSystemPrompt": AppSettings.defaultSystemPrompt, "aiStream": true,
@@ -213,6 +216,9 @@ final class AppSettings: ObservableObject {
         showTabLabels = d.bool(forKey: "showTabLabels")
         glassStyle = d.bool(forKey: "glassStyle")
         remoteConfigEnabled = d.bool(forKey: "remoteConfigEnabled")
+        webModulesEnabled = d.bool(forKey: "webModulesEnabled")
+        webBaseURL = d.string(forKey: "webBaseURL") ?? WebModuleStore.defaultBase
+        webInspectable = d.bool(forKey: "webInspectable")
         remoteConfigURL = d.string(forKey: "remoteConfigURL") ?? RemoteConfig.defaultURL
         idleSeconds = d.double(forKey: "idleSeconds")
         idleOnlyWhenCharging = d.bool(forKey: "idleOnlyWhenCharging")
@@ -272,7 +278,7 @@ final class AppSettings: ObservableObject {
         "blePhotoTimeout", "blePhotoRetry", "strictPhotoEnd", "savePhotosToCameraRoll", "wifiRoute", "hotspotSSID",
         "glassesApSSID", "wifiModeOverride", "wifiChannel", "manualEndpoint", "fileManagerTimeout", "downloadConcurrency",
         "downloadRetries", "resumeDownloads", "skipAlreadyDownloaded", "syncPhotosOverWifi", "syncVideosOverWifi",
-        "syncAudioOverWifi", "smallestFirst", "idleAutoSync", "instantPhotoSync", "autoEnhancePhotos", "aiPhotoPrep", "showTabLabels", "glassStyle", "remoteConfigEnabled", "remoteConfigURL", "idleSeconds", "idleOnlyWhenCharging",
+        "syncAudioOverWifi", "smallestFirst", "idleAutoSync", "instantPhotoSync", "autoEnhancePhotos", "aiPhotoPrep", "showTabLabels", "glassStyle", "remoteConfigEnabled", "remoteConfigURL", "webModulesEnabled", "webBaseURL", "webInspectable", "idleSeconds", "idleOnlyWhenCharging",
         "idleMinGlassesBattery", "idleMinPending", "aiProvider", "aiBaseURL", "aiModel", "aiMaxTokens", "aiTemperature", "aiEffort", "aiFallbacks",
         "aiSystemPrompt", "aiStream", "aiHistoryTurns", "aiVisionModel", "meName", "meAbout", "meGrade", "meSubjects",
         "meLanguages", "meStyle", "meVocabulary", "meIncludeInPrompt", "aiImagePrompt", "aiAutoAnswerGlassesPhoto", "speechLocale",
@@ -321,6 +327,9 @@ final class AppSettings: ObservableObject {
         showTabLabels = d.bool(forKey: "showTabLabels")
         glassStyle = d.bool(forKey: "glassStyle")
         remoteConfigEnabled = d.bool(forKey: "remoteConfigEnabled")
+        webModulesEnabled = d.bool(forKey: "webModulesEnabled")
+        webBaseURL = d.string(forKey: "webBaseURL") ?? WebModuleStore.defaultBase
+        webInspectable = d.bool(forKey: "webInspectable")
         remoteConfigURL = d.string(forKey: "remoteConfigURL") ?? RemoteConfig.defaultURL
         idleSeconds = d.double(forKey: "idleSeconds")
         idleOnlyWhenCharging = d.bool(forKey: "idleOnlyWhenCharging")

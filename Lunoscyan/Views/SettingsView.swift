@@ -493,6 +493,7 @@ struct AboutView: View {
 struct RemoteConfigView: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject var remote = RemoteConfig.shared
+    @ObservedObject var web = WebModuleStore.shared
 
     var body: some View {
         Form {
@@ -501,7 +502,7 @@ struct RemoteConfigView: View {
                 TextField("配置地址", text: $settings.remoteConfigURL, axis: .vertical)
                     .font(.footnote.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("恢复默认地址") { settings.remoteConfigURL = RemoteConfig.defaultURL }
-            } footer: {
+            } header: { Text("配置文件") } footer: {
                 Text("改仓库里的 config/remote.json，App 打开或回到前台时自动拉取（GitHub 有约 5 分钟缓存）。没网时用上次的缓存。仓库是公开的，不要在里面放 API Key。")
             }
             Section("状态") {
@@ -512,6 +513,20 @@ struct RemoteConfigView: View {
                     HStack { Text("立即拉取"); if remote.fetching { Spacer(); ProgressView() } }
                 }
                 Button("重新应用当前版本的设置和指令") { remote.reapply() }
+            }
+            Section {
+                Toggle("启用网页模块", isOn: $settings.webModulesEnabled)
+                TextField("模块地址", text: $settings.webBaseURL, axis: .vertical)
+                    .font(.footnote.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("恢复默认地址") { settings.webBaseURL = WebModuleStore.defaultBase }
+                Toggle("允许 Safari 网页检查器调试", isOn: $settings.webInspectable)
+                LabeledContent("模块版本", value: "v\(web.version)，\(web.modules.count) 个")
+                if let e = web.lastError { Text(e).font(.footnote).foregroundStyle(.orange) }
+                Button { web.refresh(force: true) } label: {
+                    HStack { Text("立即更新模块"); if web.syncing { Spacer(); ProgressView() } }
+                }
+            } header: { Text("网页模块（web/ 文件夹）") } footer: {
+                Text("模块是仓库 web/ 里的网页，可以调用拍照、AI、朗读、媒体等原生功能。只填你自己信任的地址：模块能用你的 AI Key 发请求（但读不到 Key 本身）。")
             }
         }
         .navigationTitle("远程配置")

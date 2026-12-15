@@ -25,6 +25,7 @@ targets:
         INFOPLIST_FILE: Lunoscyan/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
         ENABLE_PREVIEWS: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Lunoscyan/Resources/Info.plist
       properties:

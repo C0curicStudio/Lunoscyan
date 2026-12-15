@@ -10,7 +10,7 @@ import SwiftUI
 ///   version   Int      bump it to re-apply `settings` and `commands` (applied once per version)
 ///   notice    String   banner text on the glasses tab ("" hides it)
 ///   update    {build, url, note}  shows "new version" when build > this app's build
-///   ui        {tabs:[glasses,assistant,media,recordings,settings], showTabLabels, glass, accent}
+///   ui        {tabs:[glasses,assistant,media,modules,recordings,settings,"web:<id>"], showTabLabels, glass, accent}
 ///             applied live on every fetch
 ///   settings  {key: value}  any option from 设置 → 数据 → 导出 (no secrets: the repo is public)
 ///   commands  [{name, keywords, takesPhoto, prompt, enabled}]  replaces the voice commands
@@ -21,7 +21,9 @@ final class RemoteConfig: ObservableObject {
     static let defaultURL = "https://raw.githubusercontent.com/C0curicStudio/Lunoscyan/HEAD/config/remote.json"
     static let appBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
 
-    static let allTabs = ["glasses", "assistant", "media", "recordings", "settings"]
+    /// Built-in tabs. A web module can also be a tab: "web:<module id>".
+    static let builtinTabs = ["glasses", "assistant", "media", "modules", "recordings", "settings"]
+    static let allTabs = ["glasses", "assistant", "media", "modules", "settings"]
 
     @Published private(set) var tabs: [String] = allTabs
     @Published private(set) var showTabLabels: Bool?
@@ -91,7 +93,7 @@ final class RemoteConfig: ObservableObject {
         // Live parts: interface, notice, update, presets.
         let ui = root["ui"] as? [String: Any] ?? [:]
         if let t = ui["tabs"] as? [String] {
-            let valid = t.filter { Self.allTabs.contains($0) }
+            let valid = t.filter { Self.builtinTabs.contains($0) || $0.hasPrefix("web:") }
             // Settings must stay reachable, or the remote config could never be turned off again.
             tabs = valid.contains("settings") ? valid : valid + ["settings"]
         } else { tabs = Self.allTabs }
