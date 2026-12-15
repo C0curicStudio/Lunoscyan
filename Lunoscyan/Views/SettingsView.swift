@@ -353,6 +353,8 @@ struct TransferSettingsView: View {
 
             Section("空闲自动同步") {
                 Toggle("眼镜拍照后自动传到手机", isOn: $settings.instantPhotoSync)
+                Toggle("新照片自动增强（清晰度、色彩）", isOn: $settings.autoEnhancePhotos)
+                Toggle("拍题前拉平纸张、提高对比（AI 更准）", isOn: $settings.aiPhotoPrep)
                 Toggle("空闲时自动切到本地网络同步", isOn: $settings.idleAutoSync)
                 Stepper(String(format: "空闲 %.0f 秒后开始", settings.idleSeconds), value: $settings.idleSeconds, in: 10...600, step: 5)
                 Stepper("至少 \(settings.idleMinPending) 个新文件", value: $settings.idleMinPending, in: 1...50)

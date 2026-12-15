@@ -51,6 +51,8 @@ final class AppSettings: ObservableObject {
 
     // MARK: Idle auto-sync
     @Published var idleAutoSync: Bool { didSet { d.set(idleAutoSync, forKey: "idleAutoSync") } }
+    @Published var autoEnhancePhotos: Bool { didSet { d.set(autoEnhancePhotos, forKey: "autoEnhancePhotos") } }
+    @Published var aiPhotoPrep: Bool { didSet { d.set(aiPhotoPrep, forKey: "aiPhotoPrep") } }
     @Published var instantPhotoSync: Bool { didSet { d.set(instantPhotoSync, forKey: "instantPhotoSync") } }
     @Published var showTabLabels: Bool { didSet { d.set(showTabLabels, forKey: "showTabLabels") } }
     @Published var glassStyle: Bool { didSet { d.set(glassStyle, forKey: "glassStyle") } }
@@ -159,7 +161,7 @@ final class AppSettings: ObservableObject {
             "manualEndpoint": "", "fileManagerTimeout": 60.0, "downloadConcurrency": 3, "downloadRetries": 3,
             "resumeDownloads": true, "skipAlreadyDownloaded": true,
             "syncPhotosOverWifi": true, "syncVideosOverWifi": true, "syncAudioOverWifi": true, "smallestFirst": true,
-            "idleAutoSync": true, "instantPhotoSync": true, "showTabLabels": false, "glassStyle": true,
+            "idleAutoSync": true, "instantPhotoSync": true, "autoEnhancePhotos": true, "aiPhotoPrep": true, "showTabLabels": false, "glassStyle": true,
             "remoteConfigEnabled": true, "remoteConfigURL": RemoteConfig.defaultURL, "idleSeconds": 20.0, "idleOnlyWhenCharging": false, "idleMinGlassesBattery": 30,
             "idleMinPending": 1,
             "aiProvider": "anthropic", "aiBaseURL": "https://api.anthropic.com", "aiModel": "claude-opus-5-5",
@@ -206,6 +208,8 @@ final class AppSettings: ObservableObject {
         smallestFirst = d.bool(forKey: "smallestFirst")
         idleAutoSync = d.bool(forKey: "idleAutoSync")
         instantPhotoSync = d.bool(forKey: "instantPhotoSync")
+        autoEnhancePhotos = d.bool(forKey: "autoEnhancePhotos")
+        aiPhotoPrep = d.bool(forKey: "aiPhotoPrep")
         showTabLabels = d.bool(forKey: "showTabLabels")
         glassStyle = d.bool(forKey: "glassStyle")
         remoteConfigEnabled = d.bool(forKey: "remoteConfigEnabled")
@@ -268,7 +272,7 @@ final class AppSettings: ObservableObject {
         "blePhotoTimeout", "blePhotoRetry", "strictPhotoEnd", "savePhotosToCameraRoll", "wifiRoute", "hotspotSSID",
         "glassesApSSID", "wifiModeOverride", "wifiChannel", "manualEndpoint", "fileManagerTimeout", "downloadConcurrency",
         "downloadRetries", "resumeDownloads", "skipAlreadyDownloaded", "syncPhotosOverWifi", "syncVideosOverWifi",
-        "syncAudioOverWifi", "smallestFirst", "idleAutoSync", "instantPhotoSync", "showTabLabels", "glassStyle", "remoteConfigEnabled", "remoteConfigURL", "idleSeconds", "idleOnlyWhenCharging",
+        "syncAudioOverWifi", "smallestFirst", "idleAutoSync", "instantPhotoSync", "autoEnhancePhotos", "aiPhotoPrep", "showTabLabels", "glassStyle", "remoteConfigEnabled", "remoteConfigURL", "idleSeconds", "idleOnlyWhenCharging",
         "idleMinGlassesBattery", "idleMinPending", "aiProvider", "aiBaseURL", "aiModel", "aiMaxTokens", "aiTemperature", "aiEffort", "aiFallbacks",
         "aiSystemPrompt", "aiStream", "aiHistoryTurns", "aiVisionModel", "meName", "meAbout", "meGrade", "meSubjects",
         "meLanguages", "meStyle", "meVocabulary", "meIncludeInPrompt", "aiImagePrompt", "aiAutoAnswerGlassesPhoto", "speechLocale",
@@ -312,6 +316,8 @@ final class AppSettings: ObservableObject {
         smallestFirst = d.bool(forKey: "smallestFirst")
         idleAutoSync = d.bool(forKey: "idleAutoSync")
         instantPhotoSync = d.bool(forKey: "instantPhotoSync")
+        autoEnhancePhotos = d.bool(forKey: "autoEnhancePhotos")
+        aiPhotoPrep = d.bool(forKey: "aiPhotoPrep")
         showTabLabels = d.bool(forKey: "showTabLabels")
         glassStyle = d.bool(forKey: "glassStyle")
         remoteConfigEnabled = d.bool(forKey: "remoteConfigEnabled")
@@ -378,9 +384,10 @@ struct AIPreset: Identifiable, Hashable {
     static let all: [AIPreset] = [
         AIPreset(name: "Claude（Anthropic）", provider: "anthropic", baseURL: "https://api.anthropic.com", model: "claude-opus-5-5", visionModel: "", note: "console.anthropic.com 获取 Key"),
         AIPreset(name: "Claude Haiku（便宜快速）", provider: "anthropic", baseURL: "https://api.anthropic.com", model: "claude-haiku-5-5", visionModel: "", note: "同一个 Anthropic Key"),
-        AIPreset(name: "DeepSeek", provider: "openai", baseURL: "https://api.deepseek.com/v1", model: "deepseek-chat", visionModel: "", note: "文字题便宜；拍照需填支持图片的视觉模型"),
+        AIPreset(name: "DeepSeek", provider: "openai", baseURL: "https://api.deepseek.com/v1", model: "deepseek-chat", visionModel: "", note: "platform.deepseek.com 拿 Key（很便宜）。DeepSeek 接口不能看图，拍题请用能看图的厂商"),
         AIPreset(name: "通义千问", provider: "openai", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", visionModel: "qwen-vl-max", note: "阿里云百炼"),
         AIPreset(name: "Kimi（月之暗面）", provider: "openai", baseURL: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k", visionModel: "moonshot-v1-8k-vision-preview", note: ""),
+        AIPreset(name: "免费：智谱 GLM-Flash（能看图）", provider: "openai", baseURL: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-flash", visionModel: "glm-4v-flash", note: "Flash 系列免费，注册 bigmodel.cn 拿 Key；拍题能用"),
         AIPreset(name: "智谱 GLM", provider: "openai", baseURL: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-plus", visionModel: "glm-4v-plus", note: ""),
         AIPreset(name: "豆包（火山方舟）", provider: "openai", baseURL: "https://ark.cn-beijing.volces.com/api/v3", model: "", visionModel: "", note: "模型填你在方舟创建的接入点 ID"),
         AIPreset(name: "硅基流动", provider: "openai", baseURL: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen2.5-72B-Instruct", visionModel: "Qwen/Qwen2.5-VL-72B-Instruct", note: ""),

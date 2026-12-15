@@ -131,9 +131,23 @@ final class Assistant: ObservableObject {
     }
 
     func answer(photo: Data, prompt: String, label: String, source: String) async {
-        let item = MediaLibrary.shared.items.first { $0.kind == .photo && $0.source == .ble && Date().timeIntervalSince($0.date) < 10 }
-            ?? MediaLibrary.shared.add(data: photo, kind: .photo, source: .ble)
-        await ask(text: prompt, image: (photo, item?.fileName), system: nil, source: source, display: "📷 \(label)")
+        func recent() -> MediaItem? {
+            MediaLibrary.shared.items.first { $0.kind == .photo && $0.source == .ble && Date().timeIntervalSince($0.date) < 10 }
+        }
+        // The transfer coordinator saves (and enhances) every BLE photo; wait briefly for it instead of saving twice.
+        var found = recent()
+        var waited = 0
+        while found == nil && settings.autoEnhancePhotos && waited < 30 {
+            try? await Task.sleep(nanoseconds: 100_000_000); waited += 1
+            found = recent()
+        }
+        let item = found ?? MediaLibrary.shared.add(data: photo, kind: .photo, source: .ble)
+        // On-device prep for the AI: flatten the page, sharpen, whiter paper / darker ink.
+        var sent = photo
+        if settings.aiPhotoPrep {
+            sent = await Task.detached { ImageLab.enhance(photo, .homework) }.value
+        }
+        await ask(text: prompt, image: (sent, item?.fileName), system: nil, source: source, display: "📷 \(label)")
     }
 
     func ask(text: String, image: (Data, String?)?, system: String?, source: String, display: String? = nil) async {

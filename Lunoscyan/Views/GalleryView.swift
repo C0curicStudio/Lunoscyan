@@ -86,8 +86,13 @@ struct MediaDetail: View {
                 LabeledContent("时间", value: item.date.formatted(date: .abbreviated, time: .shortened))
                 if let r = item.remoteName { LabeledContent("眼镜文件", value: r) }
                 TextField("备注", text: Binding(get: { item.note ?? "" }, set: { item.note = $0; MediaLibrary.shared.update(item) }))
+                if item.kind != .audio {
+                    NavigationLink {
+                        MediaEditorView(item: item)
+                    } label: { Label(item.kind == .video ? "增强 / 调色视频" : "编辑 / 增强 / 滤镜", systemImage: "wand.and.stars") }
+                }
                 if item.kind == .photo {
-                    Button(asking ? "正在问 Claude…" : "问 Claude 这张图") {
+                    Button(asking ? "正在问 AI…" : "问 AI 这张图") {
                         asking = true
                         Task {
                             if let d = try? Data(contentsOf: url) {

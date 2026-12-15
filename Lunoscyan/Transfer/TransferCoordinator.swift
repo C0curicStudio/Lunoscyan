@@ -28,8 +28,16 @@ final class TransferCoordinator: ObservableObject {
     private init() {
         UIDevice.current.isBatteryMonitoringEnabled = true
         glasses.photos
-            .sink { data in
-                MediaLibrary.shared.add(data: data, kind: .photo, source: .ble)
+            .sink { [weak self] data in
+                guard let self else { return }
+                if self.settings.autoEnhancePhotos {
+                    Task {
+                        let out = await Task.detached { ImageLab.enhance(data, .auto) }.value
+                        MediaLibrary.shared.add(data: out, kind: .photo, source: .ble)
+                    }
+                } else {
+                    MediaLibrary.shared.add(data: data, kind: .photo, source: .ble)
+                }
             }
             .store(in: &bag)
         glasses.$status.map(\.counts).removeDuplicates().sink { [weak self] _ in self?.updatePending() }.store(in: &bag)
