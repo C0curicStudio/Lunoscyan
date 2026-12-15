@@ -145,8 +145,19 @@ enum VoicePrint {
             for i in 0..<win { re[i] = x[start + i] * window[i] }
             var outR = [Float](repeating: 0, count: n), outI = [Float](repeating: 0, count: n)
             dft.transform(inputReal: re, inputImaginary: zeros, outputReal: &outR, outputImaginary: &outI)
-            let power = (0...(n / 2)).map { outR[$0] * outR[$0] + outI[$0] * outI[$0] }
-            let melE = melBank.map { f in log(max(1e-10, zip(f, power).reduce(0) { $0 + $1.0 * $1.1 })) }
+            var power = [Float](repeating: 0, count: n / 2 + 1)
+            for k in 0...(n / 2) {
+                let r: Float = outR[k]
+                let im: Float = outI[k]
+                power[k] = r * r + im * im
+            }
+            var melE = [Float](repeating: 0, count: mels)
+            for m in 0..<mels {
+                let filt: [Float] = melBank[m]
+                var e: Float = 0
+                for k in 0..<min(filt.count, power.count) { e += filt[k] * power[k] }
+                melE[m] = log(max(Float(1e-10), e))
+            }
             var c = [Float](repeating: 0, count: ceps)
             for k in 0..<ceps {
                 var s: Float = 0

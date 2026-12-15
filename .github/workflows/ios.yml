@@ -29,7 +29,8 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build.log | grep -E "error:|warning: .*(deprecated|unused)|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Build/Products/Release-iphoneos/Lunoscyan.app
+          grep -q "BUILD SUCCEEDED" build.log
+          test -f build/Build/Products/Release-iphoneos/Lunoscyan.app/Lunoscyan
 
       - name: Show errors
         if: failure()
@@ -41,6 +42,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Lunoscyan.app Payload/
           zip -qry Lunoscyan.ipa Payload
           ls -lh Lunoscyan.ipa
+          test $(stat -f%z Lunoscyan.ipa) -gt 200000
 
       - uses: actions/upload-artifact@v4
         with:
