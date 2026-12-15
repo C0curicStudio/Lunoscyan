@@ -520,6 +520,10 @@ struct RemoteConfigView: View {
                     .font(.footnote.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("恢复默认地址") { settings.webBaseURL = WebModuleStore.defaultBase }
                 Toggle("允许 Safari 网页检查器调试", isOn: $settings.webInspectable)
+                Picker("眼镜协议", selection: $settings.protocolEngine) {
+                    Text("脚本（web/protocol，可远程改）").tag("script")
+                    Text("内置（原生）").tag("native")
+                }
                 LabeledContent("模块版本", value: "v\(web.version)，\(web.modules.count) 个")
                 if let e = web.lastError { Text(e).font(.footnote).foregroundStyle(.orange) }
                 Button { web.refresh(force: true) } label: {

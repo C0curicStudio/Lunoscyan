@@ -34,6 +34,8 @@ struct GlassesStatus: Equatable {
     var videoLimit: Int?
     var lastError: String?
     var malformedFrames = 0
+    /// "脚本 1.0.0" when web/protocol/tunebuds.js runs the protocol, "内置" otherwise.
+    var engine = "内置"
 }
 
 struct PhotoTransferStats: Equatable {
@@ -78,6 +80,7 @@ final class GlassesManager: NSObject, ObservableObject {
     private var mediaCountsPending = false
     private var photoStart: Date?
     private var userDisconnected = false
+    private var script: ProtocolScript?
 
     private struct Waiter { let id: UUID; let match: (TBFrame) -> Bool; let cont: CheckedContinuation<TBFrame, Error> }
     private var waiters: [Waiter] = []
@@ -287,6 +290,99 @@ final class GlassesManager: NSObject, ObservableObject {
     // MARK: - Session
 
     private func initialize() async {
+        script?.stop()
+        script = nil
+        if settings.protocolEngine == "script", let sc = ProtocolScript.load(hooks: scriptHooks()) {
+            status = GlassesStatus()
+            status.maxWrite = peripheral?.maximumWriteValueLength(for: useWriteWithoutResponse ? .withoutResponse : .withResponse) ?? 20
+            status.engine = "脚本 \(sc.version)"
+            script = sc
+            do {
+                try await sc.call("init")
+                return
+            } catch {
+                Log.w("Script", "脚本初始化失败（\(error.localizedDescription)），本次改用内置协议")
+                sc.stop()
+                script = nil
+            }
+        }
+        await initializeNative()
+    }
+
+    private func scriptHooks() -> ProtocolScript.Hooks {
+        ProtocolScript.Hooks(
+            write: { [weak self] data, reliable in try await self?.write(data, reliable: reliable) },
+            status: { [weak self] d in self?.applyScriptStatus(d) },
+            photo: { [weak self] data in self?.photos.send(data) },
+            photoProgress: { [weak self] d in
+                guard let self else { return }
+                self.photoStats.bytes = (d["bytes"] as? NSNumber)?.intValue ?? 0
+                self.photoStats.chunks = (d["chunks"] as? NSNumber)?.intValue ?? 0
+                self.photoStats.seconds = (d["seconds"] as? NSNumber)?.doubleValue ?? 0
+                self.photoStats.inProgress = (d["inProgress"] as? NSNumber)?.boolValue ?? false
+            },
+            wake: { [weak self] m in self?.wakeEvents.send(m) },
+            mic: { [weak self] data in self?.micListener?(data) },
+            settings: { [weak self] in
+                guard let self else { return [:] }
+                return ["requestTimeout": self.settings.requestTimeoutSeconds, "blePhotoTimeout": self.settings.blePhotoTimeout,
+                        "blePhotoRetry": self.settings.blePhotoRetry, "strictPhotoEnd": self.settings.strictPhotoEnd,
+                        "syncTimeOnConnect": self.settings.syncTimeOnConnect, "packetOverride": self.settings.blePacketSizeOverride,
+                        "maxWrite": self.status.maxWrite]
+            })
+    }
+
+    private func applyScriptStatus(_ d: [String: Any]) {
+        func int(_ k: String) -> Int? { (d[k] as? NSNumber)?.intValue }
+        func strv(_ k: String) -> String? { d[k] as? String }
+        func has(_ k: String) -> Bool { d[k] != nil }
+        var s = status
+        if has("battery") { s.battery = int("battery") }
+        if has("charging") { s.charging = (d["charging"] as? NSNumber)?.boolValue ?? false }
+        if has("firmware") { s.firmware = strv("firmware") }
+        if has("coprocessor") { s.coprocessor = strv("coprocessor") }
+        if has("model") { s.model = strv("model") }
+        if has("serial") { s.serial = strv("serial") }
+        if let st = d["storage"] as? [String: Any], let u = st["used"] as? NSNumber, let f = st["free"] as? NSNumber {
+            s.storage = TBStorage(usedMiB: u.uint32Value, freeMiB: f.uint32Value)
+        }
+        if let c = d["counts"] as? [String: Any], let i = c["images"] as? NSNumber, let v = c["videos"] as? NSNumber, let a = c["audio"] as? NSNumber {
+            s.counts = TBMediaCounts(images: i.uint32Value, videos: v.uint32Value, audio: a.uint32Value)
+        }
+        if has("workState") { s.workState = int("workState") }
+        if has("videoRecording") { s.videoRecording = (d["videoRecording"] as? NSNumber)?.boolValue ?? false }
+        if has("audioRecording") { s.audioRecording = (d["audioRecording"] as? NSNumber)?.boolValue ?? false }
+        if let v = int("packetSize") { s.packetSize = v }
+        if let v = int("negotiatedPacket") { s.negotiatedPacket = v; packetSize = v }
+        if let v = int("maxWrite") { s.maxWrite = v }
+        if has("wifiSupportMask") { s.wifiSupportMask = int("wifiSupportMask") }
+        if has("wifiState") { s.wifiState = int("wifiState") }
+        if has("cameraCoprocessorType") { s.cameraCoprocessorType = int("cameraCoprocessorType") }
+        if has("videoLimit") { s.videoLimit = int("videoLimit") }
+        if has("lastError") { s.lastError = strv("lastError") }
+        if let v = int("malformedFrames") { s.malformedFrames = v }
+        status = s
+    }
+
+    /// Wi-Fi + file-manager startup through the script; nil when the built-in protocol is in use.
+    func scriptOpenFileManager(mode: Int, ssid: String, password: String, channel: Int, timeout: Double) async throws -> String? {
+        guard let sc = script else { return nil }
+        let v = try await sc.call("openFileManager", [["mode": mode, "ssid": ssid, "password": password, "channel": channel, "timeout": timeout]])
+        return v.toString()
+    }
+
+    var usingScript: Bool { script != nil }
+
+    /// Raw request through whichever engine is active (used by web modules for experiments).
+    func rawRequest(_ command: Int, _ payload: Data, singleFrame: Bool) async throws -> Data {
+        if let sc = script {
+            let v = try await sc.call("raw", [command, ProtocolScript.array(payload), singleFrame])
+            return ProtocolScript.bytes(v)
+        }
+        return try await request(command, payload, singleFrame: singleFrame).payload
+    }
+
+    private func initializeNative() async {
         decoder.reset(); photo.reset(); hostSeq = 0
         packetSize = TB.defaultPacketSize
         status = GlassesStatus()
@@ -336,6 +432,7 @@ final class GlassesManager: NSObject, ObservableObject {
     }
 
     func refreshAll() async {
+        if let sc = script { do { try await sc.call("refreshAll") } catch { report(error) }; return }
         do {
             try await requestInfo([TB.infoBattery, TB.infoFirmware, TB.infoModel, TB.infoSerial, TB.infoWifiSupport])
             _ = try? await request(TB.cmdCoprocessorVersion)
@@ -343,9 +440,13 @@ final class GlassesManager: NSObject, ObservableObject {
         } catch { report(error) }
     }
 
-    func refreshBattery() async { _ = try? await requestInfo([TB.infoBattery]) }
+    func refreshBattery() async {
+        if let sc = script { _ = try? await sc.call("refreshBattery"); return }
+        _ = try? await requestInfo([TB.infoBattery])
+    }
 
     func refreshCounts() async throws {
+        if let sc = script { try await sc.call("refreshCounts"); return }
         try requireOK(try await request(TB.cmdStorage), "读取存储")
         mediaCountsPending = true
         do { try requireOK(try await request(TB.cmdMediaCounts), "读取媒体数量") } catch { mediaCountsPending = false; throw error }
@@ -353,15 +454,20 @@ final class GlassesManager: NSObject, ObservableObject {
 
     /// A queued media-count session must finish before the next camera session, or the firmware drops it.
     func awaitPendingMediaCounts(timeout: Double = 20) async {
+        if let sc = script { _ = try? await sc.call("awaitPendingMediaCounts"); return }
         guard mediaCountsPending else { return }
         _ = try? await waitFrame(timeout: timeout, label: "媒体数量", where: { $0.type == .notification && $0.command == TB.cmdMediaCounts })
         mediaCountsPending = false
     }
 
-    func syncTime() async throws { try requireOK(try await request(TB.cmdSetTime, TB.setTimePayload()), "同步时间") }
+    func syncTime() async throws {
+        if let sc = script { try await sc.call("syncTime"); return }
+        try requireOK(try await request(TB.cmdSetTime, TB.setTimePayload()), "同步时间")
+    }
 
     /// Normal photo, stored on the glasses (fetched later over Wi-Fi).
     func takeStoredPhoto() async {
+        if let sc = script { do { try await sc.call("takeStoredPhoto") } catch { report(error) }; return }
         do {
             await awaitPendingMediaCounts()
             try requireOK(try await request(TB.cmdCameraOn, Data([0])), "拍照")
@@ -372,6 +478,12 @@ final class GlassesManager: NSObject, ObservableObject {
 
     /// BLE fast photo: the glasses stream the JPEG straight over Bluetooth (E3 notifications).
     func capturePhotoOverBLE() async throws -> Data {
+        if let sc = script {
+            let v = try await sc.call("capturePhoto")
+            let jpeg = ProtocolScript.bytes(v)
+            guard !jpeg.isEmpty else { throw GlassesError.protocolError("照片为空") }
+            return jpeg
+        }
         await awaitPendingMediaCounts()
         var attempt = 0
         while true {
@@ -406,6 +518,7 @@ final class GlassesManager: NSObject, ObservableObject {
     private var lastCompletedPhoto: Data?
 
     func toggleVideo() async {
+        if let sc = script { do { try await sc.call("toggleVideo") } catch { report(error) }; return }
         do {
             if status.videoRecording { try await closeCamera() } else {
                 await awaitPendingMediaCounts()
@@ -416,6 +529,7 @@ final class GlassesManager: NSObject, ObservableObject {
     }
 
     func toggleAudio() async {
+        if let sc = script { do { try await sc.call("toggleAudio") } catch { report(error) }; return }
         do {
             if status.audioRecording { try await closeCamera() } else {
                 await awaitPendingMediaCounts()
@@ -427,6 +541,7 @@ final class GlassesManager: NSObject, ObservableObject {
 
     /// Stops recording or ends a media transfer; retries while the glasses are still saving.
     func closeCamera() async throws {
+        if let sc = script { try await sc.call("closeCamera"); return }
         for attempt in 0..<15 {
             let f = try await request(TB.cmdCameraClose)
             switch TB.status(f.payload) {
@@ -443,6 +558,7 @@ final class GlassesManager: NSObject, ObservableObject {
     }
 
     func closeAiChat() async {
+        if let sc = script { _ = try? await sc.call("closeAiChat"); return }
         try? await sendNoResponse(TB.cmdAiChatState, Data([0]))
     }
 
@@ -455,12 +571,14 @@ final class GlassesManager: NSObject, ObservableObject {
 
     func openMic(_ listener: @escaping (Data) -> Void) async {
         micListener = listener
+        if let sc = script { _ = try? await sc.call("openMic"); return }
         // The glasses may not answer the request; audio arriving is what counts.
         _ = try? await request(TB.cmdAiChatState, Data([2]), timeout: 1.5)
     }
 
     func closeMic() async {
         micListener = nil
+        if let sc = script { _ = try? await sc.call("closeMic"); return }
         try? await sendNoResponse(TB.cmdAiChatState, Data([0]))
     }
 
@@ -472,6 +590,11 @@ final class GlassesManager: NSObject, ObservableObject {
     // MARK: - Incoming
 
     private func handle(_ data: Data) {
+        if let sc = script {
+            sc.onData(data)
+            lastActivity = Date()
+            return
+        }
         for f in decoder.append(data) {
             if let mic = micListener, f.command == TB.cmdAiRecordData, f.type == .notification {
                 mic(f.payload)

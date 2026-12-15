@@ -119,6 +119,23 @@ final class WiFiMediaSync: ObservableObject {
             set("让眼镜开启热点「\(ssid)」")
         }
 
+        // Protocol script (web/protocol/tunebuds.js) handles E6/E7 when active.
+        if let e = try await glasses.scriptOpenFileManager(mode: mode, ssid: ssid, password: password,
+                                                             channel: settings.wifiChannel, timeout: settings.fileManagerTimeout) {
+            guard let url = URL(string: e.hasPrefix("http") ? e : "http://\(e)") else { throw GlassesError.timeout("眼镜没有报告媒体服务器地址") }
+            let base = normalize(url)
+            Log.i("Sync", "媒体服务器：\(base.absoluteString)（脚本）")
+            if route == 1 {
+                set("加入眼镜热点「\(ssid)」")
+                if await HotspotJoiner.join(ssid: ssid, password: password) { joinedSSID = ssid }
+                else { set("请到 设置 → Wi-Fi 手动连接「\(ssid)」（密码见 设置 → 传输），连上后自动继续") }
+                try await waitReachable(base, timeout: 120)
+            } else {
+                try await waitReachable(base, timeout: 30)
+            }
+            return base
+        }
+
         // Listen before E6/E7: the endpoint and state notifications can precede the replies.
         var endpoint: String?
         var wifiFailed: Int?

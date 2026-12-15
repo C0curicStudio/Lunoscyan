@@ -171,6 +171,7 @@ struct WebModulesHome: View {
         NavigationStack {
             List {
                 Section {
+                    NavigationLink { DashboardView(embedded: true) } label: { Label("眼镜（原生页面）", systemImage: "eyeglasses") }
                     Button { showRecordings = true } label: { Label("录音与笔记", systemImage: "waveform") }
                 }
                 if store.modules.isEmpty {

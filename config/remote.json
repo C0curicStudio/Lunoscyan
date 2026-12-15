@@ -3,7 +3,7 @@
   "notice": "",
   "update": { "build": 0, "url": "https://github.com/C0curicStudio/Lunoscyan/actions", "note": "有新版本，点这里下载" },
   "ui": {
-    "tabs": ["glasses", "assistant", "media", "modules", "settings"],
+    "tabs": ["web:home", "assistant", "media", "modules", "settings"],
     "showTabLabels": false,
     "glass": true
   },

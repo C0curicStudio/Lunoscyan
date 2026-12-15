@@ -1,6 +1,14 @@
 {
-  "version": 1,
+  "version": 2,
   "modules": [
+    {
+      "id": "home",
+      "title": "眼镜",
+      "icon": "eyeglasses",
+      "entry": "home/index.html",
+      "files": ["home/index.html"],
+      "tab": true
+    },
     {
       "id": "toolbox",
       "title": "学习工具箱",
@@ -10,5 +18,5 @@
       "tab": false
     }
   ],
-  "shared": []
+  "shared": ["protocol/tunebuds.js"]
 }

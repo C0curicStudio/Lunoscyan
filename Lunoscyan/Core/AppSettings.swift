@@ -56,6 +56,7 @@ final class AppSettings: ObservableObject {
     @Published var instantPhotoSync: Bool { didSet { d.set(instantPhotoSync, forKey: "instantPhotoSync") } }
     @Published var showTabLabels: Bool { didSet { d.set(showTabLabels, forKey: "showTabLabels") } }
     @Published var glassStyle: Bool { didSet { d.set(glassStyle, forKey: "glassStyle") } }
+    @Published var protocolEngine: String { didSet { d.set(protocolEngine, forKey: "protocolEngine") } }
     @Published var webModulesEnabled: Bool { didSet { d.set(webModulesEnabled, forKey: "webModulesEnabled") } }
     @Published var webBaseURL: String { didSet { d.set(webBaseURL, forKey: "webBaseURL") } }
     @Published var webInspectable: Bool { didSet { d.set(webInspectable, forKey: "webInspectable") } }
@@ -165,7 +166,7 @@ final class AppSettings: ObservableObject {
             "resumeDownloads": true, "skipAlreadyDownloaded": true,
             "syncPhotosOverWifi": true, "syncVideosOverWifi": true, "syncAudioOverWifi": true, "smallestFirst": true,
             "idleAutoSync": true, "instantPhotoSync": true, "autoEnhancePhotos": true, "aiPhotoPrep": true, "showTabLabels": false, "glassStyle": true,
-            "remoteConfigEnabled": true, "webModulesEnabled": true, "webBaseURL": WebModuleStore.defaultBase, "webInspectable": false, "remoteConfigURL": RemoteConfig.defaultURL, "idleSeconds": 20.0, "idleOnlyWhenCharging": false, "idleMinGlassesBattery": 30,
+            "remoteConfigEnabled": true, "webModulesEnabled": true, "protocolEngine": "script", "webBaseURL": WebModuleStore.defaultBase, "webInspectable": false, "remoteConfigURL": RemoteConfig.defaultURL, "idleSeconds": 20.0, "idleOnlyWhenCharging": false, "idleMinGlassesBattery": 30,
             "idleMinPending": 1,
             "aiProvider": "anthropic", "aiBaseURL": "https://api.anthropic.com", "aiModel": "claude-opus-5-5",
             "aiMaxTokens": 4096, "aiEffort": "medium", "aiFallbacks": true, "aiTemperature": 0.7, "aiSystemPrompt": AppSettings.defaultSystemPrompt, "aiStream": true,
@@ -217,6 +218,7 @@ final class AppSettings: ObservableObject {
         glassStyle = d.bool(forKey: "glassStyle")
         remoteConfigEnabled = d.bool(forKey: "remoteConfigEnabled")
         webModulesEnabled = d.bool(forKey: "webModulesEnabled")
+        protocolEngine = d.string(forKey: "protocolEngine") ?? "script"
         webBaseURL = d.string(forKey: "webBaseURL") ?? WebModuleStore.defaultBase
         webInspectable = d.bool(forKey: "webInspectable")
         remoteConfigURL = d.string(forKey: "remoteConfigURL") ?? RemoteConfig.defaultURL
@@ -278,7 +280,7 @@ final class AppSettings: ObservableObject {
         "blePhotoTimeout", "blePhotoRetry", "strictPhotoEnd", "savePhotosToCameraRoll", "wifiRoute", "hotspotSSID",
         "glassesApSSID", "wifiModeOverride", "wifiChannel", "manualEndpoint", "fileManagerTimeout", "downloadConcurrency",
         "downloadRetries", "resumeDownloads", "skipAlreadyDownloaded", "syncPhotosOverWifi", "syncVideosOverWifi",
-        "syncAudioOverWifi", "smallestFirst", "idleAutoSync", "instantPhotoSync", "autoEnhancePhotos", "aiPhotoPrep", "showTabLabels", "glassStyle", "remoteConfigEnabled", "remoteConfigURL", "webModulesEnabled", "webBaseURL", "webInspectable", "idleSeconds", "idleOnlyWhenCharging",
+        "syncAudioOverWifi", "smallestFirst", "idleAutoSync", "instantPhotoSync", "autoEnhancePhotos", "aiPhotoPrep", "showTabLabels", "glassStyle", "remoteConfigEnabled", "remoteConfigURL", "webModulesEnabled", "protocolEngine", "webBaseURL", "webInspectable", "idleSeconds", "idleOnlyWhenCharging",
         "idleMinGlassesBattery", "idleMinPending", "aiProvider", "aiBaseURL", "aiModel", "aiMaxTokens", "aiTemperature", "aiEffort", "aiFallbacks",
         "aiSystemPrompt", "aiStream", "aiHistoryTurns", "aiVisionModel", "meName", "meAbout", "meGrade", "meSubjects",
         "meLanguages", "meStyle", "meVocabulary", "meIncludeInPrompt", "aiImagePrompt", "aiAutoAnswerGlassesPhoto", "speechLocale",
@@ -328,6 +330,7 @@ final class AppSettings: ObservableObject {
         glassStyle = d.bool(forKey: "glassStyle")
         remoteConfigEnabled = d.bool(forKey: "remoteConfigEnabled")
         webModulesEnabled = d.bool(forKey: "webModulesEnabled")
+        protocolEngine = d.string(forKey: "protocolEngine") ?? "script"
         webBaseURL = d.string(forKey: "webBaseURL") ?? WebModuleStore.defaultBase
         webInspectable = d.bool(forKey: "webInspectable")
         remoteConfigURL = d.string(forKey: "remoteConfigURL") ?? RemoteConfig.defaultURL

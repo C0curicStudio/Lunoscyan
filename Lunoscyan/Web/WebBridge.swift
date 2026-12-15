@@ -19,8 +19,16 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         GlassesManager.shared.photos
             .sink { [weak self] data in self?.emit("glassesPhoto", ["bytes": data.count]) }
             .store(in: &bag)
-        GlassesManager.shared.$status.map(\.battery).removeDuplicates()
+        GlassesManager.shared.$status.removeDuplicates()
+            .throttle(for: .milliseconds(300), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in self?.emit("status", self?.statusDict() ?? [:]) }
+            .store(in: &bag)
+        GlassesManager.shared.$link.removeDuplicates()
+            .sink { [weak self] _ in self?.emit("status", self?.statusDict() ?? [:]) }
+            .store(in: &bag)
+        GlassesManager.shared.$photoStats
+            .throttle(for: .milliseconds(200), scheduler: RunLoop.main, latest: true)
+            .sink { [weak self] p in self?.emit("photoProgress", ["bytes": p.bytes, "kbps": p.kbps, "inProgress": p.inProgress]) }
             .store(in: &bag)
         GlassesManager.shared.wakeEvents
             .sink { [weak self] _ in self?.emit("wake", [:]) }
@@ -63,7 +71,14 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
               capture: (opts) => post('glasses.capture', opts),
               video: () => post('glasses.video'),
               audio: () => post('glasses.audio'),
-              sync: () => post('glasses.sync')
+              sync: () => post('glasses.sync'),
+              storedPhoto: () => post('glasses.storedPhoto'),
+              reconnect: () => post('glasses.reconnect'),
+              disconnect: () => post('glasses.disconnect'),
+              scan: (seconds) => post('glasses.scan', {seconds}),
+              connect: (id) => post('glasses.connect', {id}),
+              refresh: () => post('glasses.refresh'),
+              raw: (command, payload, singleFrame) => post('glasses.raw', {command, payload, singleFrame})
             },
             voice: {
               speak: (text) => post('voice.speak', {text}),
@@ -184,6 +199,22 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         case "glasses.video": await glasses.toggleVideo(); return glasses.status.videoRecording
         case "glasses.audio": await glasses.toggleAudio(); return glasses.status.audioRecording
         case "glasses.sync": TransferCoordinator.shared.syncNow(); return true
+        case "glasses.storedPhoto": await glasses.takeStoredPhoto(); return true
+        case "glasses.reconnect": glasses.reconnect(); return true
+        case "glasses.disconnect": glasses.disconnect(); return true
+        case "glasses.scan":
+            glasses.startScan()
+            try? await Task.sleep(nanoseconds: UInt64((a["seconds"] as? Double ?? 4) * 1e9))
+            return glasses.devices.map { ["id": $0.id.uuidString, "name": $0.name, "rssi": $0.rssi, "tunebuds": $0.isTuneBuds] }
+        case "glasses.connect":
+            guard let s = a["id"] as? String, let id = UUID(uuidString: s) else { throw BridgeError("缺少 id") }
+            glasses.connect(id); return true
+        case "glasses.refresh": await glasses.refreshAll(); return statusDict()
+        case "glasses.raw":
+            guard let cmd = (a["command"] as? NSNumber)?.intValue else { throw BridgeError("缺少 command") }
+            let payload = Data(((a["payload"] as? [NSNumber]) ?? []).map { UInt8(truncatingIfNeeded: $0.intValue) })
+            let out = try await glasses.rawRequest(cmd, payload, singleFrame: a["singleFrame"] as? Bool ?? false)
+            return out.map { Int($0) }
 
         // Voice
         case "voice.speak": await SpeechService.shared.speak(a["text"] as? String ?? ""); return true
@@ -279,8 +310,18 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     private func statusDict() -> [String: Any] {
         let g = GlassesManager.shared
         let s = g.status
-        var d: [String: Any] = ["ready": g.isReady, "name": g.connectedName ?? "", "charging": s.charging,
-                                "videoRecording": s.videoRecording, "audioRecording": s.audioRecording]
+        var link = "idle"
+        switch g.link {
+        case .poweredOff: link = "poweredOff"; case .unauthorized: link = "unauthorized"; case .idle: link = "idle"
+        case .scanning: link = "scanning"; case .connecting: link = "connecting"; case .discovering: link = "discovering"
+        case .ready: link = "ready"; case .failed: link = "failed"
+        }
+        var d: [String: Any] = ["ready": g.isReady, "link": link, "name": g.connectedName ?? "", "charging": s.charging,
+                                "videoRecording": s.videoRecording, "audioRecording": s.audioRecording,
+                                "engine": s.engine, "packet": s.negotiatedPacket, "malformed": s.malformedFrames]
+        if let fw = s.firmware { d["firmware"] = fw }
+        if let st = s.storage { d["storage"] = ["used": st.usedMiB, "free": st.freeMiB] }
+        if let e = s.lastError { d["error"] = e }
         if let b = s.battery { d["battery"] = b }
         if let c = s.counts { d["counts"] = ["photos": c.images, "videos": c.videos, "audio": c.audio] }
         if let m = s.model { d["model"] = m }

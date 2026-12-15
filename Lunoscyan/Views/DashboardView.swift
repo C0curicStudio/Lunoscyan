@@ -11,8 +11,14 @@ struct DashboardView: View {
     @ObservedObject var remote = RemoteConfig.shared
     @State private var showScan = false
 
+    /// true when pushed inside another NavigationStack (from the 模块 tab).
+    var embedded = false
+
     var body: some View {
-        NavigationStack {
+        if embedded { content } else { NavigationStack { content } }
+    }
+
+    private var content: some View {
             List {
                 if remote.notice != nil || remote.updateNote != nil {
                     Section {
@@ -42,7 +48,6 @@ struct DashboardView: View {
             .animation(.smooth(duration: 0.35), value: glasses.isReady)
             .animation(.smooth(duration: 0.35), value: sync.isRunning)
             .animation(.smooth(duration: 0.35), value: remote.notice)
-        }
     }
 
     private var linkText: String {
@@ -128,6 +133,7 @@ struct DashboardView: View {
 
     private var statusSection: some View {
         Section("状态") {
+            LabeledContent("协议", value: glasses.status.engine)
             LabeledContent("型号", value: glasses.status.model ?? "-")
             if let s = glasses.status.serial { LabeledContent("序列号", value: s) }
             LabeledContent("固件", value: glasses.status.firmware ?? "-")
