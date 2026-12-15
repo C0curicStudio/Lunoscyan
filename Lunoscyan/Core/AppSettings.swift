@@ -51,6 +51,11 @@ final class AppSettings: ObservableObject {
 
     // MARK: Idle auto-sync
     @Published var idleAutoSync: Bool { didSet { d.set(idleAutoSync, forKey: "idleAutoSync") } }
+    @Published var instantPhotoSync: Bool { didSet { d.set(instantPhotoSync, forKey: "instantPhotoSync") } }
+    @Published var showTabLabels: Bool { didSet { d.set(showTabLabels, forKey: "showTabLabels") } }
+    @Published var glassStyle: Bool { didSet { d.set(glassStyle, forKey: "glassStyle") } }
+    @Published var remoteConfigEnabled: Bool { didSet { d.set(remoteConfigEnabled, forKey: "remoteConfigEnabled") } }
+    @Published var remoteConfigURL: String { didSet { d.set(remoteConfigURL, forKey: "remoteConfigURL") } }
     @Published var idleSeconds: Double { didSet { d.set(idleSeconds, forKey: "idleSeconds") } }
     @Published var idleOnlyWhenCharging: Bool { didSet { d.set(idleOnlyWhenCharging, forKey: "idleOnlyWhenCharging") } }
     @Published var idleMinGlassesBattery: Int { didSet { d.set(idleMinGlassesBattery, forKey: "idleMinGlassesBattery") } }
@@ -154,7 +159,8 @@ final class AppSettings: ObservableObject {
             "manualEndpoint": "", "fileManagerTimeout": 60.0, "downloadConcurrency": 3, "downloadRetries": 3,
             "resumeDownloads": true, "skipAlreadyDownloaded": true,
             "syncPhotosOverWifi": true, "syncVideosOverWifi": true, "syncAudioOverWifi": true, "smallestFirst": true,
-            "idleAutoSync": true, "idleSeconds": 20.0, "idleOnlyWhenCharging": false, "idleMinGlassesBattery": 30,
+            "idleAutoSync": true, "instantPhotoSync": true, "showTabLabels": false, "glassStyle": true,
+            "remoteConfigEnabled": true, "remoteConfigURL": RemoteConfig.defaultURL, "idleSeconds": 20.0, "idleOnlyWhenCharging": false, "idleMinGlassesBattery": 30,
             "idleMinPending": 1,
             "aiProvider": "anthropic", "aiBaseURL": "https://api.anthropic.com", "aiModel": "claude-opus-5-5",
             "aiMaxTokens": 4096, "aiEffort": "medium", "aiFallbacks": true, "aiTemperature": 0.7, "aiSystemPrompt": AppSettings.defaultSystemPrompt, "aiStream": true,
@@ -199,6 +205,11 @@ final class AppSettings: ObservableObject {
         syncAudioOverWifi = d.bool(forKey: "syncAudioOverWifi")
         smallestFirst = d.bool(forKey: "smallestFirst")
         idleAutoSync = d.bool(forKey: "idleAutoSync")
+        instantPhotoSync = d.bool(forKey: "instantPhotoSync")
+        showTabLabels = d.bool(forKey: "showTabLabels")
+        glassStyle = d.bool(forKey: "glassStyle")
+        remoteConfigEnabled = d.bool(forKey: "remoteConfigEnabled")
+        remoteConfigURL = d.string(forKey: "remoteConfigURL") ?? RemoteConfig.defaultURL
         idleSeconds = d.double(forKey: "idleSeconds")
         idleOnlyWhenCharging = d.bool(forKey: "idleOnlyWhenCharging")
         idleMinGlassesBattery = d.integer(forKey: "idleMinGlassesBattery")
@@ -257,7 +268,7 @@ final class AppSettings: ObservableObject {
         "blePhotoTimeout", "blePhotoRetry", "strictPhotoEnd", "savePhotosToCameraRoll", "wifiRoute", "hotspotSSID",
         "glassesApSSID", "wifiModeOverride", "wifiChannel", "manualEndpoint", "fileManagerTimeout", "downloadConcurrency",
         "downloadRetries", "resumeDownloads", "skipAlreadyDownloaded", "syncPhotosOverWifi", "syncVideosOverWifi",
-        "syncAudioOverWifi", "smallestFirst", "idleAutoSync", "idleSeconds", "idleOnlyWhenCharging",
+        "syncAudioOverWifi", "smallestFirst", "idleAutoSync", "instantPhotoSync", "showTabLabels", "glassStyle", "remoteConfigEnabled", "remoteConfigURL", "idleSeconds", "idleOnlyWhenCharging",
         "idleMinGlassesBattery", "idleMinPending", "aiProvider", "aiBaseURL", "aiModel", "aiMaxTokens", "aiTemperature", "aiEffort", "aiFallbacks",
         "aiSystemPrompt", "aiStream", "aiHistoryTurns", "aiVisionModel", "meName", "meAbout", "meGrade", "meSubjects",
         "meLanguages", "meStyle", "meVocabulary", "meIncludeInPrompt", "aiImagePrompt", "aiAutoAnswerGlassesPhoto", "speechLocale",
@@ -265,10 +276,91 @@ final class AppSettings: ObservableObject {
         "silenceSeconds", "voiceVerifyEnabled", "voiceVerifyThreshold", "autoTranscribe", "autoSummarize", "summaryPrompt",
     ]
 
+    /// Re-reads every option from UserDefaults (after an import or a remote config), so it applies at once.
+    func reloadFromDefaults() {
+        accentHex = d.string(forKey: "accentHex")!
+        colorScheme = d.integer(forKey: "colorScheme")
+        compactDashboard = d.bool(forKey: "compactDashboard")
+        galleryColumns = d.integer(forKey: "galleryColumns")
+        hapticsEnabled = d.bool(forKey: "hapticsEnabled")
+        autoReconnect = d.bool(forKey: "autoReconnect")
+        lastPeripheralId = d.string(forKey: "lastPeripheralId")!
+        nameFilter = d.string(forKey: "nameFilter")!
+        showAllBleDevices = d.bool(forKey: "showAllBleDevices")
+        syncTimeOnConnect = d.bool(forKey: "syncTimeOnConnect")
+        requestTimeoutSeconds = d.double(forKey: "requestTimeoutSeconds")
+        bleFastPhoto = d.bool(forKey: "bleFastPhoto")
+        blePacketSizeOverride = d.integer(forKey: "blePacketSizeOverride")
+        blePhotoTimeout = d.double(forKey: "blePhotoTimeout")
+        blePhotoRetry = d.bool(forKey: "blePhotoRetry")
+        strictPhotoEnd = d.bool(forKey: "strictPhotoEnd")
+        savePhotosToCameraRoll = d.bool(forKey: "savePhotosToCameraRoll")
+        wifiRoute = d.integer(forKey: "wifiRoute")
+        hotspotSSID = d.string(forKey: "hotspotSSID")!
+        glassesApSSID = d.string(forKey: "glassesApSSID")!
+        wifiModeOverride = d.integer(forKey: "wifiModeOverride")
+        wifiChannel = d.integer(forKey: "wifiChannel")
+        manualEndpoint = d.string(forKey: "manualEndpoint")!
+        fileManagerTimeout = d.double(forKey: "fileManagerTimeout")
+        downloadConcurrency = d.integer(forKey: "downloadConcurrency")
+        downloadRetries = d.integer(forKey: "downloadRetries")
+        resumeDownloads = d.bool(forKey: "resumeDownloads")
+        skipAlreadyDownloaded = d.bool(forKey: "skipAlreadyDownloaded")
+        syncPhotosOverWifi = d.bool(forKey: "syncPhotosOverWifi")
+        syncVideosOverWifi = d.bool(forKey: "syncVideosOverWifi")
+        syncAudioOverWifi = d.bool(forKey: "syncAudioOverWifi")
+        smallestFirst = d.bool(forKey: "smallestFirst")
+        idleAutoSync = d.bool(forKey: "idleAutoSync")
+        instantPhotoSync = d.bool(forKey: "instantPhotoSync")
+        showTabLabels = d.bool(forKey: "showTabLabels")
+        glassStyle = d.bool(forKey: "glassStyle")
+        remoteConfigEnabled = d.bool(forKey: "remoteConfigEnabled")
+        remoteConfigURL = d.string(forKey: "remoteConfigURL") ?? RemoteConfig.defaultURL
+        idleSeconds = d.double(forKey: "idleSeconds")
+        idleOnlyWhenCharging = d.bool(forKey: "idleOnlyWhenCharging")
+        idleMinGlassesBattery = d.integer(forKey: "idleMinGlassesBattery")
+        idleMinPending = d.integer(forKey: "idleMinPending")
+        aiProvider = d.string(forKey: "aiProvider")!
+        aiBaseURL = d.string(forKey: "aiBaseURL")!
+        aiModel = d.string(forKey: "aiModel")!
+        aiMaxTokens = d.integer(forKey: "aiMaxTokens")
+        aiTemperature = d.double(forKey: "aiTemperature")
+        aiEffort = d.string(forKey: "aiEffort")!
+        aiFallbacks = d.bool(forKey: "aiFallbacks")
+        aiSystemPrompt = d.string(forKey: "aiSystemPrompt")!
+        aiStream = d.bool(forKey: "aiStream")
+        aiHistoryTurns = d.integer(forKey: "aiHistoryTurns")
+        aiVisionModel = d.string(forKey: "aiVisionModel")!
+        meName = d.string(forKey: "meName")!
+        meAbout = d.string(forKey: "meAbout")!
+        meGrade = d.string(forKey: "meGrade")!
+        meSubjects = d.string(forKey: "meSubjects")!
+        meLanguages = d.string(forKey: "meLanguages")!
+        meStyle = d.string(forKey: "meStyle")!
+        meVocabulary = d.string(forKey: "meVocabulary")!
+        meIncludeInPrompt = d.bool(forKey: "meIncludeInPrompt")
+        aiImagePrompt = d.string(forKey: "aiImagePrompt")!
+        aiAutoAnswerGlassesPhoto = d.bool(forKey: "aiAutoAnswerGlassesPhoto")
+        speechLocale = d.string(forKey: "speechLocale")!
+        onDeviceRecognition = d.bool(forKey: "onDeviceRecognition")
+        speakAnswers = d.bool(forKey: "speakAnswers")
+        ttsVoiceId = d.string(forKey: "ttsVoiceId")!
+        ttsRate = d.double(forKey: "ttsRate")
+        ttsPitch = d.double(forKey: "ttsPitch")
+        listenOnGlassesWake = d.bool(forKey: "listenOnGlassesWake")
+        silenceSeconds = d.double(forKey: "silenceSeconds")
+        voiceVerifyEnabled = d.bool(forKey: "voiceVerifyEnabled")
+        voiceVerifyThreshold = d.double(forKey: "voiceVerifyThreshold")
+        autoTranscribe = d.bool(forKey: "autoTranscribe")
+        autoSummarize = d.bool(forKey: "autoSummarize")
+        summaryPrompt = d.string(forKey: "summaryPrompt")!
+    }
+
     /// Imports a JSON backup; the app reloads the values on next launch.
     func importJSON(_ data: Data) -> Bool {
         guard let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
         for (k, v) in dict where AppSettings.exportedKeys.contains(k) { d.set(v, forKey: k) }
+        reloadFromDefaults()
         return true
     }
 }

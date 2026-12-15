@@ -212,13 +212,14 @@ final class TBFrameDecoder {
         let payload = Data(f[TB.headerSize...])
         guard index < total else { malformed += 1; assembly = nil; return nil }
         if var a = assembly {
-            guard a.command == command, a.type == type, a.total == total, index == a.next else {
-                malformed += 1; assembly = nil; return nil
+            if a.command == command, a.type == type, a.total == total, index == a.next {
+                a.payload.append(payload); a.next += 1
+                if index == total - 1 { assembly = nil; return TBFrame(sequence: a.seq, command: command, type: type, payload: a.payload) }
+                assembly = a
+                return nil
             }
-            a.payload.append(payload); a.next += 1
-            if index == total - 1 { assembly = nil; return TBFrame(sequence: a.seq, command: command, type: type, payload: a.payload) }
-            assembly = a
-            return nil
+            // A fragment was lost: drop the half-built frame, but keep this one (it may be a fresh reply).
+            malformed += 1; assembly = nil
         }
         guard index == 0 else { malformed += 1; return nil }
         if total == 1 { return TBFrame(sequence: seq, command: command, type: type, payload: payload) }

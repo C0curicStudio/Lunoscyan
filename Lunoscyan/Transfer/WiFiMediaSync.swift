@@ -138,8 +138,25 @@ final class WiFiMediaSync: ObservableObject {
         }
         defer { glasses.removeListener(listener) }
 
-        let cfg = try await glasses.request(TB.cmdConfigureWifi, TB.wifiPayload(mode: mode, ssid: ssid, password: password, channel: settings.wifiChannel))
-        guard TB.status(cfg.payload) == 0 else { throw GlassesError.status("配置眼镜 Wi-Fi", TB.status(cfg.payload) ?? -1) }
+        // Some firmware answers E6 late or not at all while it powers up the Wi-Fi chip: retry, then go on to E7.
+        let wifiPayload = TB.wifiPayload(mode: mode, ssid: ssid, password: password, channel: settings.wifiChannel)
+        var configured = false
+        for attempt in 1...3 where !configured {
+            try Task.checkCancellation()
+            do {
+                let cfg = try await glasses.request(TB.cmdConfigureWifi, wifiPayload, timeout: 15)
+                guard TB.status(cfg.payload) == 0 else { throw GlassesError.status("配置眼镜 Wi-Fi", TB.status(cfg.payload) ?? -1) }
+                configured = true
+            } catch let e as GlassesError {
+                if case .timeout = e {
+                    if wifiFailed != nil { break }
+                    Log.w("Sync", "E6 无回应（第 \(attempt) 次）")
+                    set("眼镜没回应 Wi-Fi 配置，重试（\(attempt)/3）")
+                } else { throw e }
+            }
+        }
+        if let s = wifiFailed { throw GlassesError.network("眼镜 Wi-Fi 失败（状态 \(s)）。检查热点名称/密码，并保持个人热点页面打开") }
+        if !configured { Log.w("Sync", "E6 一直没回应，直接尝试启动文件管理") }
 
         for attempt in 1...30 {
             try Task.checkCancellation()

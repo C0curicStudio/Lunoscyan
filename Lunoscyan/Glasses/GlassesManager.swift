@@ -199,9 +199,10 @@ final class GlassesManager: NSObject, ObservableObject {
 
     // MARK: - Writing
 
-    private func write(_ packet: Data) async throws {
+    private func write(_ packet: Data, reliable: Bool = false) async throws {
         guard let p = peripheral, let c = writeChar, link == .ready || link == .discovering else { throw GlassesError.notConnected }
-        if useWriteWithoutResponse {
+        let canAck = c.properties.contains(.write)
+        if useWriteWithoutResponse && !(reliable && canAck) {
             while !p.canSendWriteWithoutResponse {
                 await withCheckedContinuation { writeReadyWaiters.append($0) }
             }
@@ -213,7 +214,9 @@ final class GlassesManager: NSObject, ObservableObject {
 
     private func send(_ command: Int, _ payload: Data = Data()) async throws {
         let enc = try TB.encode(command: command, payload: payload, maxPacket: packetSize, sequence: hostSeq)
-        for f in enc.frames { try await write(f) }
+        // Fragmented commands (Wi-Fi config etc.) go with acknowledged writes so no fragment is lost.
+        let reliable = enc.frames.count > 1
+        for f in enc.frames { try await write(f, reliable: reliable) }
         hostSeq = enc.next
         lastActivity = Date()
     }

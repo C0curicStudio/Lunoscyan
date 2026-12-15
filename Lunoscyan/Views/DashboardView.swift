@@ -8,11 +8,21 @@ struct DashboardView: View {
     @ObservedObject var coordinator = TransferCoordinator.shared
     @ObservedObject var assistant = Assistant.shared
     @ObservedObject var lan = LocalNetworkPermission.shared
+    @ObservedObject var remote = RemoteConfig.shared
     @State private var showScan = false
 
     var body: some View {
         NavigationStack {
             List {
+                if remote.notice != nil || remote.updateNote != nil {
+                    Section {
+                        if let n = remote.notice { Label(n, systemImage: "megaphone") }
+                        if let u = remote.updateNote {
+                            if let url = remote.updateURL { Link(destination: url) { Label(u, systemImage: "arrow.down.app") } }
+                            else { Label(u, systemImage: "arrow.down.app") }
+                        }
+                    }
+                }
                 connectionSection
                 if glasses.isReady {
                     assistantSection
@@ -29,6 +39,9 @@ struct DashboardView: View {
             }
             .sheet(isPresented: $showScan) { ScanSheet() }
             .refreshable { await glasses.refreshAll() }
+            .animation(.smooth(duration: 0.35), value: glasses.isReady)
+            .animation(.smooth(duration: 0.35), value: sync.isRunning)
+            .animation(.smooth(duration: 0.35), value: remote.notice)
         }
     }
 
@@ -89,7 +102,7 @@ struct DashboardView: View {
     private var assistantSection: some View {
         Section("免手机助手") {
             Text(phaseText).font(.subheadline).foregroundStyle(assistant.phase == .idle ? Color.secondary : Color.accentColor)
-            HStack(spacing: 12) {
+            GlassRow {
                 BigButton(title: "拍题", icon: "doc.text.viewfinder") {
                     coordinator.markUserAction()
                     if let c = assistant.commands.first(where: { $0.takesPhoto }) {
@@ -129,7 +142,7 @@ struct DashboardView: View {
 
     private var controlsSection: some View {
         Section("相机") {
-            HStack(spacing: 12) {
+            GlassRow {
                 BigButton(title: "蓝牙极速拍照", icon: "bolt.fill") {
                     coordinator.markUserAction()
                     Task { do { _ = try await glasses.capturePhotoOverBLE() } catch { glasses.report(error) } }
@@ -201,17 +214,28 @@ struct BigButton: View {
     let title: String
     let icon: String
     let action: () -> Void
+    @State private var taps = 0
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            taps += 1
+            action()
+        } label: {
             VStack(spacing: 6) {
                 Image(systemName: icon).font(.title2)
+                    .symbolEffect(.bounce, value: taps)
+                    .contentTransition(.symbolEffect(.replace))
                 Text(title).font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                    .contentTransition(.opacity)
             }
             .frame(maxWidth: .infinity, minHeight: 64)
-            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glassCard(radius: 16, interactive: true)
             .foregroundStyle(Color.accentColor)
         }
+        .buttonStyle(PressSpring())
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
+        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: icon)
     }
 }
 
@@ -259,3 +283,4 @@ struct ScanSheet: View {
         }
     }
 }
+

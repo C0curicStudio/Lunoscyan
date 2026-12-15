@@ -18,14 +18,19 @@ struct ChatView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             if chat.messages.isEmpty { emptyHint }
-                            ForEach(chat.messages) { m in MessageBubble(message: m).id(m.id) }
+                            ForEach(chat.messages) { m in
+                                MessageBubble(message: m).id(m.id)
+                                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: .bottom)),
+                                                            removal: .opacity))
+                            }
                             if let s = chat.streaming {
                                 MessageBubble(message: ChatMessage(role: .assistant, text: s.isEmpty ? "…" : s)).id("streaming")
                             }
                         }
                         .padding()
                     }
-                    .onChange(of: chat.messages.count) { _, _ in withAnimation { proxy.scrollTo(chat.messages.last?.id) } }
+                    .onChange(of: chat.messages.count) { _, _ in withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { proxy.scrollTo(chat.messages.last?.id) } }
+                    .animation(.spring(response: 0.4, dampingFraction: 0.85), value: chat.messages.count)
                     .onChange(of: chat.streaming) { _, _ in proxy.scrollTo("streaming", anchor: .bottom) }
                 }
                 if speech.isListening {
@@ -35,16 +40,15 @@ struct ChatView: View {
                         Spacer()
                         Button("停止") { speech.cancelListening() }
                     }
-                    .padding(10).background(.thinMaterial)
+                    .padding(10).glassCard(radius: 18).padding(.horizontal, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 inputBar
             }
             .navigationTitle("助手")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Text(settings.aiModel).font(.caption).foregroundStyle(.secondary)
-                }
+                ToolbarItem(placement: .principal) { ModelSwitcher() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("清空对话", role: .destructive) { chat.clear() }
@@ -76,16 +80,19 @@ struct ChatView: View {
                     input = ""
                     await assistant.capture(prompt: text, label: "提问", source: "phone")
                 }
-            } label: { Image(systemName: "camera.viewfinder").font(.title3) }
+            } label: { Image(systemName: "camera.viewfinder").font(.title3).frame(width: 40, height: 40) }
+            .glassCircle()
             .disabled(!glasses.isReady)
 
             Button {
                 Task { await assistant.runVoiceTurn(preferGlasses: glasses.isReady) }
-            } label: { Image(systemName: "mic").font(.title3) }
+            } label: { Image(systemName: "mic").font(.title3).frame(width: 40, height: 40) }
+            .glassCircle()
 
             TextField("问点什么…", text: $input, axis: .vertical)
                 .lineLimit(1...5)
-                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .glassCard(radius: 20)
                 .focused($focused)
 
             Button {
@@ -98,12 +105,16 @@ struct ChatView: View {
                     sending = false
                 }
             } label: {
-                if sending { ProgressView() } else { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                if sending { ProgressView().frame(width: 40, height: 40) }
+                else { Image(systemName: "arrow.up").font(.title3.weight(.semibold)).frame(width: 40, height: 40) }
             }
+            .glassCircle(prominent: true)
             .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || sending)
+            .animation(.spring(response: 0.3, dampingFraction: 0.75), value: sending)
         }
-        .padding(10)
-        .background(.bar)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .glassContainer(spacing: 10, barFallback: true)
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: speech.isListening)
     }
 }
 
@@ -137,6 +148,73 @@ struct MessageBubble: View {
         .contextMenu {
             Button("复制") { UIPasteboard.general.string = message.text }
             Button("删除", role: .destructive) { ChatStore.shared.delete(message) }
+        }
+    }
+}
+
+/// Title-bar menu: switch vendor and model right from the assistant (any provider, not only Claude).
+struct ModelSwitcher: View {
+    @EnvironmentObject var settings: AppSettings
+    @ObservedObject var remote = RemoteConfig.shared
+    @State private var custom = false
+    @State private var customName = ""
+
+    private var recent: [String] { UserDefaults.standard.stringArray(forKey: "recentModels") ?? [] }
+    private var vendor: String {
+        (remote.presets + AIPreset.all).first { $0.baseURL == settings.aiBaseURL }?.name ?? settings.aiProvider
+    }
+
+    private func use(model: String) {
+        settings.aiModel = model
+        var r = recent.filter { $0 != model }
+        r.insert(model, at: 0)
+        UserDefaults.standard.set(Array(r.prefix(8)), forKey: "recentModels")
+    }
+
+    var body: some View {
+        Menu {
+            Section("厂商") {
+                ForEach(remote.presets + AIPreset.all) { p in
+                    Button {
+                        settings.apply(p); use(model: settings.aiModel)
+                    } label: {
+                        if p.baseURL == settings.aiBaseURL && p.model == settings.aiModel { Label(p.name, systemImage: "checkmark") }
+                        else { Text(p.name) }
+                    }
+                }
+            }
+            if !recent.isEmpty {
+                Section("最近用过的模型") {
+                    ForEach(recent, id: \.self) { m in
+                        Button { use(model: m) } label: {
+                            if m == settings.aiModel { Label(m, systemImage: "checkmark") } else { Text(m) }
+                        }
+                    }
+                }
+            }
+            Button { customName = settings.aiModel; custom = true } label: { Label("输入模型名…", systemImage: "pencil") }
+        } label: {
+            VStack(spacing: 0) {
+                Text("助手").font(.headline)
+                HStack(spacing: 3) {
+                    Text("\(vendor) · \(settings.aiModel)").lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            .contentTransition(.numericText())
+            .animation(.smooth, value: settings.aiModel)
+        }
+        .alert("模型名", isPresented: $custom) {
+            TextField("例如 deepseek-chat、qwen-vl-max", text: $customName)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("使用") {
+                let m = customName.trimmingCharacters(in: .whitespaces)
+                if !m.isEmpty { use(model: m) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("用当前厂商（\(vendor)）的这个模型。换厂商的 Key 在 设置 → AI 里填，每个厂商单独保存。")
         }
     }
 }

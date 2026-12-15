@@ -62,6 +62,13 @@ final class Assistant: ObservableObject {
         if let d = try? JSONEncoder().encode(commands) { UserDefaults.standard.set(d, forKey: "voiceCommands") }
     }
 
+    /// Remote config: swap in a new command list, keeping the AI-button choice by name when possible.
+    func replaceCommands(_ new: [VoiceCommand]) {
+        let chosen = photoButtonCommand?.name
+        commands = new
+        photoButtonCommandId = (new.first { $0.name == chosen } ?? new.first)?.id
+    }
+
     var photoButtonCommand: VoiceCommand? {
         commands.first { $0.id == photoButtonCommandId } ?? commands.first
     }

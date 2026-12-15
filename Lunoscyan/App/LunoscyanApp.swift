@@ -11,6 +11,7 @@ struct LunoscyanApp: App {
         // Start the long-lived services early so BLE events are handled even before a tab is opened.
         _ = TransferCoordinator.shared
         _ = Assistant.shared
+        RemoteConfig.shared.refresh(force: true)
     }
 
     var body: some Scene {
@@ -22,21 +23,57 @@ struct LunoscyanApp: App {
                 .preferredColorScheme(settings.preferredScheme)
                 .onChange(of: scenePhase) { _, phase in
                     TransferCoordinator.shared.setForeground(phase == .active)
+                    if phase == .active { RemoteConfig.shared.refresh() }
                 }
         }
     }
 }
 
 struct RootView: View {
-    @State private var tab = 0
+    @State private var tab = "glasses"
+    @ObservedObject private var remote = RemoteConfig.shared
+    @EnvironmentObject private var settings: AppSettings
 
     var body: some View {
         TabView(selection: $tab) {
-            DashboardView().tabItem { Label("眼镜", systemImage: "eyeglasses") }.tag(0)
-            ChatView().tabItem { Label("助手", systemImage: "sparkles") }.tag(1)
-            GalleryView().tabItem { Label("媒体", systemImage: "photo.on.rectangle") }.tag(2)
-            RecordingsView().tabItem { Label("录音", systemImage: "waveform") }.tag(3)
-            SettingsView().tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
+            ForEach(remote.tabs, id: \.self) { id in
+                page(id)
+                    .tabItem { tabLabel(id) }
+                    .tag(id)
+            }
+        }
+        .glassTabBehavior()
+        .animation(.smooth(duration: 0.3), value: remote.tabs)
+        .onChange(of: remote.tabs) { _, tabs in if !tabs.contains(tab) { tab = tabs.first ?? "settings" } }
+    }
+
+    @ViewBuilder private func page(_ id: String) -> some View {
+        switch id {
+        case "assistant": ChatView()
+        case "media": GalleryView()
+        case "recordings": RecordingsView()
+        case "settings": SettingsView()
+        default: DashboardView()
+        }
+    }
+
+    private func info(_ id: String) -> (String, String) {
+        switch id {
+        case "assistant": return ("助手", "sparkles")
+        case "media": return ("媒体", "photo.on.rectangle")
+        case "recordings": return ("录音", "waveform")
+        case "settings": return ("设置", "gearshape")
+        default: return ("眼镜", "eyeglasses")
+        }
+    }
+
+    @ViewBuilder private func tabLabel(_ id: String) -> some View {
+        let (title, icon) = info(id)
+        if remote.effectiveShowLabels {
+            Label(title, systemImage: icon)
+        } else {
+            // Icon only; the title stays for VoiceOver.
+            Image(systemName: icon).accessibilityLabel(title)
         }
     }
 }

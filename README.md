@@ -40,3 +40,19 @@ AI 选「自建服务器」，地址填 `http://你的机器IP:端口/ask`，Key
 - iOS 不允许 App 给微信提供虚拟摄像头，所以没法在微信视频里直接用眼镜画面。
 - 用免费签名时，App 无法自动加入眼镜热点，所以默认让眼镜连 iPhone 的个人热点。
 - 声纹是简易算法（MFCC），门槛需要自己在设置里调。
+
+## 远程配置（不用重装就能改）
+
+改仓库里的 `config/remote.json`，App 打开或回到前台时自动拉取（GitHub 缓存约 5 分钟），没网时用本地缓存。
+
+| 字段 | 作用 | 何时生效 |
+|---|---|---|
+| `ui.tabs` | 底栏显示哪些页、顺序：`glasses` `assistant` `media` `recordings` `settings`（设置页总会保留） | 立即 |
+| `ui.showTabLabels` / `ui.glass` / `ui.accent` | 底栏文字、液态玻璃、主题色 | 立即 |
+| `notice` | 首页公告，空字符串隐藏 | 立即 |
+| `update` | `build` 大于 App 的构建号（= Actions 运行编号）时提示更新 | 立即 |
+| `presets` | 追加 AI 厂商：`{name, provider: openai/anthropic/custom, baseURL, model, visionModel, note}` | 立即 |
+| `settings` | 任意设置项（键名同 设置 → 备份 导出的 JSON） | `version` 变大时应用一次 |
+| `commands` | 替换语音指令：`{name, keywords, takesPhoto, prompt, enabled}` | `version` 变大时应用一次 |
+
+仓库是公开的：**不要放 API Key 或密码**。

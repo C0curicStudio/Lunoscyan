@@ -12,7 +12,7 @@ struct SettingsView: View {
             List {
                 Section {
                     NavigationLink { PersonalView() } label: { Label("个人信息与音色", systemImage: "person.crop.circle") }
-                    NavigationLink { AISettingsView() } label: { Label("AI（Claude / 其他厂商）", systemImage: "sparkles") }
+                    NavigationLink { AISettingsView() } label: { Label("AI 厂商与模型", systemImage: "sparkles") }
                     NavigationLink { VoiceCommandsView() } label: { Label("语音指令与拍题", systemImage: "text.bubble") }
                     NavigationLink { VoiceSettingsView() } label: { Label("语音识别与朗读", systemImage: "waveform") }
                 }
@@ -20,6 +20,7 @@ struct SettingsView: View {
                     NavigationLink { GlassesSettingsView() } label: { Label("眼镜与蓝牙", systemImage: "eyeglasses") }
                     NavigationLink { TransferSettingsView() } label: { Label("传输（蓝牙照片 / 本地网络）", systemImage: "arrow.left.arrow.right") }
                     NavigationLink { AppearanceView() } label: { Label("外观", systemImage: "paintpalette") }
+                    NavigationLink { RemoteConfigView() } label: { Label("远程配置（GitHub）", systemImage: "icloud.and.arrow.down") }
                 }
                 Section {
                     NavigationLink { DataView() } label: { Label("备份与数据", systemImage: "externaldrive") }
@@ -152,7 +153,7 @@ struct AISettingsView: View {
         Form {
             Section {
                 Menu {
-                    ForEach(AIPreset.all) { p in Button(p.name) { settings.apply(p); key = settings.apiKey } }
+                    ForEach(RemoteConfig.shared.presets + AIPreset.all) { p in Button(p.name) { settings.apply(p); key = settings.apiKey } }
                 } label: { Label("选择厂商预设", systemImage: "list.bullet") }
                 Picker("接口类型", selection: $settings.aiProvider) {
                     Text("Claude（Anthropic）").tag("anthropic")
@@ -165,7 +166,7 @@ struct AISettingsView: View {
                     .onChange(of: key) { _, v in settings.apiKey = v }
                 TextField("模型", text: $settings.aiModel).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("拍照用的视觉模型（留空=同上）", text: $settings.aiVisionModel).textInputAutocapitalization(.never).autocorrectionDisabled()
-                if let p = AIPreset.all.first(where: { $0.baseURL == settings.aiBaseURL }), !p.note.isEmpty {
+                if let p = (RemoteConfig.shared.presets + AIPreset.all).first(where: { $0.baseURL == settings.aiBaseURL }), !p.note.isEmpty {
                     Text(p.note).font(.caption).foregroundStyle(.secondary)
                 }
                 Button(testing ? "测试中…" : "测试连接") {
@@ -351,6 +352,7 @@ struct TransferSettingsView: View {
             }
 
             Section("空闲自动同步") {
+                Toggle("眼镜拍照后自动传到手机", isOn: $settings.instantPhotoSync)
                 Toggle("空闲时自动切到本地网络同步", isOn: $settings.idleAutoSync)
                 Stepper(String(format: "空闲 %.0f 秒后开始", settings.idleSeconds), value: $settings.idleSeconds, in: 10...600, step: 5)
                 Stepper("至少 \(settings.idleMinPending) 个新文件", value: $settings.idleMinPending, in: 1...50)
@@ -405,6 +407,10 @@ struct AppearanceView: View {
             }
             Stepper("媒体每行 \(settings.galleryColumns) 个", value: $settings.galleryColumns, in: 2...6)
             Toggle("精简首页", isOn: $settings.compactDashboard)
+            Section {
+                Toggle("液态玻璃效果", isOn: $settings.glassStyle)
+                Toggle("底栏显示文字", isOn: $settings.showTabLabels)
+            } footer: { Text("液态玻璃需要 iOS 26。远程配置里的 ui 设置会覆盖这里。") }
         }
         .navigationTitle("外观")
     }
@@ -479,5 +485,33 @@ struct AboutView: View {
             Text("版本 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "-")").foregroundStyle(.secondary)
         }
         .navigationTitle("关于")
+    }
+}
+
+struct RemoteConfigView: View {
+    @EnvironmentObject var settings: AppSettings
+    @ObservedObject var remote = RemoteConfig.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("启用远程配置", isOn: $settings.remoteConfigEnabled)
+                TextField("配置地址", text: $settings.remoteConfigURL, axis: .vertical)
+                    .font(.footnote.monospaced()).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("恢复默认地址") { settings.remoteConfigURL = RemoteConfig.defaultURL }
+            } footer: {
+                Text("改仓库里的 config/remote.json，App 打开或回到前台时自动拉取（GitHub 有约 5 分钟缓存）。没网时用上次的缓存。仓库是公开的，不要在里面放 API Key。")
+            }
+            Section("状态") {
+                LabeledContent("版本", value: "v\(remote.version)")
+                LabeledContent("上次拉取", value: remote.lastFetch.map { $0.formatted(date: .omitted, time: .shortened) } ?? "—")
+                if let e = remote.lastError { Text(e).font(.footnote).foregroundStyle(.orange) }
+                Button { remote.refresh(force: true) } label: {
+                    HStack { Text("立即拉取"); if remote.fetching { Spacer(); ProgressView() } }
+                }
+                Button("重新应用当前版本的设置和指令") { remote.reapply() }
+            }
+        }
+        .navigationTitle("远程配置")
     }
 }
