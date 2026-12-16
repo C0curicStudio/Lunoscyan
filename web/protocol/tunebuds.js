@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.0.1';
   const HEADER = 5;
   const DEFAULT_PACKET = 20;
 
@@ -373,7 +373,18 @@
           photoWaiter = resolve;
           setTimeout(() => { if (photoWaiter === resolve) { photoWaiter = null; reject(new Error('超时：蓝牙照片')); } }, s.blePhotoTimeout * 1000);
         });
-        requireOK(await request(CMD.cameraOn, [1]), '蓝牙拍照');
+        // Status 1/2 = camera busy (previous photo/recording still open): close it and retry.
+        let ok = false;
+        for (let b = 0; b < 4 && !ok; b++) {
+          const r = status((await request(CMD.cameraOn, [1])).payload);
+          if (r === 0) { ok = true; break; }
+          if (r === 3) throw new Error('眼镜正在升级');
+          if (r === 4) throw new Error('眼镜电量低');
+          warn(`E1 返回 ${r}（相机忙），关闭相机后重试 ${b + 1}`);
+          try { await closeCamera(); } catch (e) { warn('关闭相机：' + e.message); }
+          await sleep(800 + b * 700);
+        }
+        if (!ok) throw new Error('蓝牙拍照 失败：相机一直忙，重启眼镜试试');
         return await done;
       } catch (e) {
         photoWaiter = null;

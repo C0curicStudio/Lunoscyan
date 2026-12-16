@@ -84,7 +84,7 @@
   <div class="row">
     <button id="vid" onclick="luno.glasses.video()">🎥 录像</button>
     <button id="aud" onclick="luno.glasses.audio()">🎙 录音</button>
-    <button onclick="luno.glasses.sync()">⇣ 同步</button>
+    <button onclick="syncNow()">⇣ 同步</button>
   </div>
   <div class="bar"><i id="prog"></i></div>
   <div class="kv" style="border:0;margin-top:6px"><span id="answer" style="opacity:1;white-space:pre-wrap"></span></div>
@@ -140,6 +140,7 @@ async function scan() {
   }
 }
 
+function syncNow() { $('answer').textContent = '同步：开始…'; luno.glasses.sync(); }
 async function photo() {
   try { await luno.glasses.capture({ base64: false }); luno.haptic('success'); }
   catch (e) { $('answer').textContent = '拍照失败：' + e.message; luno.haptic('error'); }
@@ -183,6 +184,13 @@ requestAnimationFrame(draw);
   render(await luno.glasses.status());
   luno.on('status', render);
   luno.on('photoProgress', (p) => { $('prog').style.width = p.inProgress ? Math.min(95, p.bytes / 1500) + '%' : '0'; });
+  luno.on('sync', (p) => {
+    let t = '同步：' + p.phase;
+    if (p.total) t += `  ${p.done}/${p.total}` + (p.failed ? `，失败 ${p.failed}` : '') + (p.running && p.kbps ? `，${p.kbps.toFixed(0)} KB/s` : '');
+    if (p.error) t += '\n' + p.error;
+    $('answer').textContent = t;
+    $('prog').style.width = p.running && p.total ? (p.done / p.total * 100) + '%' : '0';
+  });
   luno.on('ai.delta', (d) => { if (d.requestId === 'home') $('answer').textContent += d.text; });
 })();
 </script>

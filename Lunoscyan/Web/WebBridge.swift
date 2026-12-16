@@ -33,6 +33,16 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         GlassesManager.shared.wakeEvents
             .sink { [weak self] _ in self?.emit("wake", [:]) }
             .store(in: &bag)
+        WiFiMediaSync.shared.$progress
+            .throttle(for: .milliseconds(300), scheduler: RunLoop.main, latest: true)
+            .sink { [weak self] p in
+                var d: [String: Any] = ["phase": p.phase, "running": p.running, "total": p.total, "done": p.done,
+                                        "failed": p.failed, "skipped": p.skipped, "kbps": p.speedKBs]
+                if let e = p.lastError { d["error"] = e }
+                if let f = p.currentFile { d["file"] = f }
+                self?.emit("sync", d)
+            }
+            .store(in: &bag)
         MediaLibrary.shared.$items.map(\.count).removeDuplicates().dropFirst()
             .sink { [weak self] n in self?.emit("media", ["count": n]) }
             .store(in: &bag)
