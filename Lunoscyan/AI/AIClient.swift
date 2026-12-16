@@ -248,6 +248,83 @@ struct AIClient {
         return "已自动选择 \(model)" + (vision.isEmpty ? "" : "，看图用 \(vision)") + "（共 \(ids.count) 个模型可选）"
     }
 
+    // MARK: One-tap setup: identify the vendor from the token (and optional address)
+
+    /// Works out interface type, address and model from just the key. With an address (relay /
+    /// 中转站) it checks OpenAI and Claude styles there; without one it asks every known vendor.
+    @MainActor
+    func autoDetect(key rawKey: String, address: String) async throws -> String {
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw AIError.noKey }
+        var addr = address.trimmingCharacters(in: CharacterSet(charactersIn: "/ \n"))
+        if !addr.isEmpty && !addr.hasPrefix("http") { addr = "https://" + addr }
+
+        func use(provider: String, base: String) {
+            settings.aiProvider = provider
+            settings.aiBaseURL = base
+            settings.apiKey = key // keys are stored per address
+        }
+        func okOpenAI(_ base: String) async -> Bool {
+            guard let u = URL(string: base + "/models") else { return false }
+            var r = URLRequest(url: u); r.timeoutInterval = 10
+            r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            guard let (d, resp) = try? await Self.session.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            return ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["data"] as? [Any]) != nil
+        }
+        func okClaude(_ base: String) async -> Bool {
+            guard let u = URL(string: base + "/v1/models") else { return false }
+            var r = URLRequest(url: u); r.timeoutInterval = 10
+            r.setValue(key, forHTTPHeaderField: "x-api-key"); r.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            guard let (_, resp) = try? await Self.session.data(for: r) else { return false }
+            return (resp as? HTTPURLResponse)?.statusCode == 200
+        }
+
+        if addr.isEmpty && key.hasPrefix("sk-ant-") {
+            use(provider: "anthropic", base: "https://api.anthropic.com")
+            if settings.aiModel.isEmpty || !settings.aiModel.hasPrefix("claude") { settings.aiModel = "claude-opus-5-5" }
+            settings.aiVisionModel = ""
+            return "识别为 Claude（Anthropic），模型 \(settings.aiModel)"
+        }
+
+        if !addr.isEmpty {
+            var bases = [addr]
+            if !addr.hasSuffix("/v1") { bases.append(addr + "/v1") }
+            for b in bases {
+                guard await okOpenAI(b) else { continue }
+                use(provider: "openai", base: b)
+                return "识别为 OpenAI 兼容接口（\(b)）。" + (try await autoConfigure())
+            }
+            let root = addr.hasSuffix("/v1") ? String(addr.dropLast(3)) : addr
+            if await okClaude(root) {
+                use(provider: "anthropic", base: root)
+                if !settings.aiModel.hasPrefix("claude") { settings.aiModel = "claude-opus-5-5" }
+                return "识别为 Claude 接口（\(root)），模型 \(settings.aiModel)"
+            }
+            throw AIError.http(0, "这个地址用这个令牌连不上（试过 OpenAI 和 Claude 两种接口）。检查地址和令牌")
+        }
+
+        // No address: ask every known vendor at once; the one that accepts the key wins.
+        let presets = (RemoteConfig.shared.presets + AIPreset.all).filter { $0.provider == "openai" }
+        var seen = Set<String>(); let unique = presets.filter { seen.insert($0.baseURL).inserted }
+        let found: AIPreset? = await withTaskGroup(of: AIPreset?.self) { group in
+            for p in unique { group.addTask { await okOpenAI(p.baseURL) ? p : nil } }
+            for await r in group { if let r { group.cancelAll(); return r } }
+            return nil
+        }
+        if let p = found {
+            settings.apply(p)
+            settings.apiKey = key
+            settings.aiModel = ""
+            return "识别为 \(p.name)。" + (try await autoConfigure())
+        }
+        if await okClaude("https://api.anthropic.com") {
+            use(provider: "anthropic", base: "https://api.anthropic.com")
+            settings.aiModel = "claude-opus-5-5"
+            return "识别为 Claude（Anthropic）"
+        }
+        throw AIError.http(0, "认不出这个令牌是哪家的。如果是中转站，把中转站地址也填上再试")
+    }
+
     // MARK: Your own server
 
     /// Simple JSON contract for a server you run yourself (see README "自建服务器"):

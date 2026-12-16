@@ -148,10 +148,27 @@ struct AISettingsView: View {
     @State private var key = ""
     @State private var testResult: String?
     @State private var testing = false
+    @State private var autoKey = ""
+    @State private var autoAddr = ""
+    @State private var detecting = false
 
     var body: some View {
         Form {
             Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("一键自动对接").font(.headline)
+                    SecureField("粘贴令牌 / API Key", text: $autoKey)
+                    TextField("中转站地址（官方厂商可留空）", text: $autoAddr).keyboardType(.URL)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button(detecting ? "识别中…" : "自动识别厂商和模型") {
+                        detecting = true; testResult = nil
+                        Task {
+                            do { testResult = "✅ " + (try await AIClient().autoDetect(key: autoKey, address: autoAddr)); key = settings.apiKey }
+                            catch { testResult = "❌ " + error.localizedDescription }
+                            detecting = false
+                        }
+                    }.buttonStyle(.borderedProminent).disabled(detecting || autoKey.isEmpty)
+                }.padding(.vertical, 4)
                 Menu {
                     ForEach(RemoteConfig.shared.presets + AIPreset.all) { p in Button(p.name) { settings.apply(p); key = settings.apiKey } }
                 } label: { Label("选择厂商预设", systemImage: "list.bullet") }
