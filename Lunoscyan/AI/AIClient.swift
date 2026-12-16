@@ -51,7 +51,15 @@ struct AIClient {
             return try await sendCustom(turns, system: sys, key: key, images: imageData, onDelta: onDelta)
         }
         if settings.aiProvider == "openai" {
-            return try await sendOpenAI(turns, system: sys, key: key, images: imageData, onDelta: onDelta)
+            if settings.aiModel.isEmpty { _ = try await autoConfigure() }
+            do {
+                return try await sendOpenAI(turns, system: sys, key: key, images: imageData, onDelta: onDelta)
+            } catch AIError.http(let code, let msg) where [400, 401, 403, 404].contains(code) && Self.looksLikeModelError(msg) {
+                // The token can't use this model: pick one it can, once.
+                Log.w("AI", "模型不可用（\(msg)），自动换模型")
+                _ = try await autoConfigure(skip: [settings.aiModel])
+                return try await sendOpenAI(turns, system: sys, key: key, images: imageData, onDelta: onDelta)
+            }
         }
         return try await sendClaude(turns, system: sys, key: key, images: imageData, onDelta: onDelta)
     }
@@ -189,6 +197,55 @@ struct AIClient {
         if text.isEmpty { throw AIError.empty }
         onDelta(text)
         return text
+    }
+
+    // MARK: Auto model (OpenAI-compatible relays: just paste the address and the token)
+
+    static func looksLikeModelError(_ m: String) -> Bool {
+        let l = m.lowercased()
+        return ["model", "模型", "无权", "not found", "does not exist", "no available", "无可用"].contains { l.contains($0) }
+    }
+
+    /// Lists the token's models (/models), then tries the best candidates until one answers.
+    /// Sets the chat model and, when one exists, a vision model. Returns a short summary.
+    @MainActor
+    func autoConfigure(skip: [String] = []) async throws -> String {
+        let key = settings.apiKey
+        let base = settings.aiBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard let url = URL(string: base + "/models") else { throw AIError.http(0, "地址无效") }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 20
+        let (data, resp) = try await Self.session.data(for: req)
+        try Self.check(resp, data: data)
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let ids = ((obj["data"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }.filter { !skip.contains($0) }
+        guard !ids.isEmpty else { throw AIError.http(0, "这个令牌没有可用模型") }
+        let skipWords = ["embed", "whisper", "tts", "dall", "image-", "rerank", "moderation", "audio", "realtime", "search", "midjourney", "suno", "flux", "sora", "veo", "kling"]
+        let chat = ids.filter { id in !skipWords.contains { id.lowercased().contains($0) } }
+        func rank(_ id: String) -> Int {
+            let l = id.lowercased()
+            let order = ["claude-opus", "claude-sonnet", "gpt-5", "gemini-3", "gemini-2.5-pro", "gpt-4.1", "gpt-4o", "claude", "gemini",
+                         "deepseek-v", "deepseek-chat", "qwen3", "qwen-max", "qwen-plus", "glm-4", "kimi", "moonshot", "doubao", "deepseek", "qwen", "gpt"]
+            let i = order.firstIndex { l.contains($0) } ?? order.count
+            return i * 10 + (l.contains("mini") || l.contains("flash") || l.contains("lite") ? 5 : 0)
+        }
+        let candidates = (chat.isEmpty ? ids : chat).sorted { rank($0) < rank($1) }
+        let visionWords = ["claude", "gpt-4o", "gpt-4.1", "gpt-5", "gemini", "vl", "vision", "4v", "omni", "doubao-seed", "kimi-k2"]
+        var picked: String?
+        for id in candidates.prefix(8) {
+            settings.aiModel = id
+            do {
+                _ = try await sendOpenAI([ChatMessage(role: .user, text: "回复：好")], system: "简短回答", key: key, images: [:], onDelta: { _ in })
+                picked = id; break
+            } catch { Log.w("AI", "\(id) 不可用：\(error.localizedDescription)") }
+        }
+        guard let model = picked else { throw AIError.http(403, "令牌下的模型都试过了，都没有权限") }
+        let vision = visionWords.contains { model.lowercased().contains($0) } ? "" :
+            (candidates.first { c in visionWords.contains { c.lowercased().contains($0) } } ?? "")
+        settings.aiVisionModel = vision
+        Log.i("AI", "自动选择模型：\(model)\(vision.isEmpty ? "" : "，看图用 \(vision)")")
+        return "已自动选择 \(model)" + (vision.isEmpty ? "" : "，看图用 \(vision)") + "（共 \(ids.count) 个模型可选）"
     }
 
     // MARK: Your own server

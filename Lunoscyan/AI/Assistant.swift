@@ -14,11 +14,11 @@ struct VoiceCommand: Codable, Identifiable, Hashable {
     var enabled = true
 
     static let defaults: [VoiceCommand] = [
-        VoiceCommand(name: "拍题", keywords: ["拍题", "这道题", "这题", "做题", "解题", "看题"], takesPhoto: true,
+        VoiceCommand(name: "拍题", keywords: ["拍题", "这道题", "这题", "做题", "解题", "看题", "这个题", "题目", "拍一下", "拍个照", "拍照", "帮我拍"], takesPhoto: true,
                      prompt: "这是我眼镜拍到的一道题。先直接给出答案，再用不超过五步讲清楚解题思路。语言简洁，适合朗读，不要用表格和公式符号，公式用口语读法。"),
-        VoiceCommand(name: "翻译", keywords: ["翻译", "translate", "什么意思"], takesPhoto: true,
+        VoiceCommand(name: "翻译", keywords: ["翻译这", "翻译一下这", "这句什么意思", "这上面写", "translate this"], takesPhoto: true,
                      prompt: "把照片里的外文翻译成中文；如果是中文就翻译成法语。只读出译文和必要的读音提示。"),
-        VoiceCommand(name: "看看", keywords: ["看看", "这是什么", "我看到", "描述"], takesPhoto: true,
+        VoiceCommand(name: "看看", keywords: ["看看", "这是什么", "这是啥", "我看到", "描述", "看一下", "眼前", "面前", "这个东西", "这上面", "图上", "这张"], takesPhoto: true,
                      prompt: "简要描述我眼前看到的东西，指出最重要的信息。"),
         VoiceCommand(name: "法语老师", keywords: ["法语", "french", "français"], takesPhoto: false,
                      prompt: "你是法语老师。回答我的问题，给出法语例句和中文解释，句子短，便于朗读。"),
@@ -46,6 +46,10 @@ final class Assistant: ObservableObject {
     private var expectingPhoto = false
 
     private init() {
+        if UserDefaults.standard.integer(forKey: "commandsVersion") < 2 {
+            UserDefaults.standard.removeObject(forKey: "voiceCommands") // new default keywords (photo only when asked)
+            UserDefaults.standard.set(2, forKey: "commandsVersion")
+        }
         if let d = UserDefaults.standard.data(forKey: "voiceCommands"), let c = try? JSONDecoder().decode([VoiceCommand].self, from: d) {
             commands = c
         } else {

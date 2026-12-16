@@ -67,7 +67,7 @@ final class WiFiMediaSync: ObservableObject {
             } else {
                 guard glasses.isReady else { throw GlassesError.notConnected }
                 usedBle = true
-                base = try await openFileManager()
+                base = try await smartOpen()
             }
             set("读取文件列表 \(base.absoluteString)")
             let list = try await fetchManifest(base)
@@ -100,10 +100,51 @@ final class WiFiMediaSync: ObservableObject {
 
     // MARK: Startup over BLE (E6 + E7)
 
-    private func openFileManager() async throws -> URL {
+    /// Tries the chosen route, then guesses the server address, then the other route.
+    private func smartOpen() async throws -> URL {
+        let first = settings.wifiRoute
+        var lastError: Error?
+        for route in [first, 1 - first] {
+            if route == 0 && (settings.hotspotSSID.isEmpty || settings.hotspotPassword.isEmpty) { continue }
+            do { return try await openFileManager(route: route) } catch {
+                lastError = error
+                Log.w("Sync", "线路 \(route) 失败：\(error.localizedDescription)")
+                set("没拿到地址，自动寻找眼镜…")
+                if route == 1, !settings.glassesApSSID.isEmpty,
+                   await HotspotJoiner.join(ssid: settings.glassesApSSID, password: settings.glassesApPassword) {
+                    joinedSSID = settings.glassesApSSID
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+                if let u = await probeGlassesServer() { Log.i("Sync", "找到媒体服务器 \(u)"); return u }
+                if Task.isCancelled { throw CancellationError() }
+            }
+        }
+        throw lastError ?? GlassesError.timeout("找不到眼镜的媒体服务器")
+    }
+
+    /// Glasses AP gateways and the iPhone hotspot subnet (172.20.10.0/28), ports 8080/80.
+    private func probeGlassesServer() async -> URL? {
+        var hosts = ["192.168.4.1", "192.168.43.1", "192.168.1.1", "192.168.0.1", "10.0.0.1", "192.168.10.1", "192.168.100.1"]
+        hosts += (2...14).map { "172.20.10.\($0)" }
+        let urls = hosts.flatMap { h in [8080, 80].compactMap { URL(string: "http://\(h):\($0)/") } }
+        let session = self.session
+        return await withTaskGroup(of: URL?.self) { group in
+            for u in urls {
+                group.addTask {
+                    var req = URLRequest(url: u.appendingPathComponent("media.config"))
+                    req.timeoutInterval = 2.5
+                    if let (_, r) = try? await session.data(for: req), let h = r as? HTTPURLResponse, h.statusCode < 500 { return u }
+                    return nil
+                }
+            }
+            for await r in group { if let r { group.cancelAll(); return r } }
+            return nil
+        }
+    }
+
+    private func openFileManager(route: Int) async throws -> URL {
         await glasses.awaitPendingMediaCounts()
         glasses.clearWifiState()
-        let route = settings.wifiRoute
         let mode = settings.wifiModeOverride >= 0 ? settings.wifiModeOverride : (route == 0 ? 0 : 1)
         let ssid: String, password: String
         if route == 0 {
@@ -121,7 +162,7 @@ final class WiFiMediaSync: ObservableObject {
 
         // Protocol script (web/protocol/tunebuds.js) handles E6/E7 when active.
         if let e = try await glasses.scriptOpenFileManager(mode: mode, ssid: ssid, password: password,
-                                                             channel: settings.wifiChannel, timeout: settings.fileManagerTimeout) {
+                                                             channel: settings.wifiChannel, timeout: min(settings.fileManagerTimeout, 25)) {
             guard let url = URL(string: e.hasPrefix("http") ? e : "http://\(e)") else { throw GlassesError.timeout("眼镜没有报告媒体服务器地址") }
             let base = normalize(url)
             Log.i("Sync", "媒体服务器：\(base.absoluteString)（脚本）")

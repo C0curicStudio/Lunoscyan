@@ -40,7 +40,7 @@ final class VoiceProfileStore: ObservableObject {
     func addTake(samples: [Float], phrase: String) -> String? {
         guard samples.count > 16_000 else { return "太短了，请完整读一遍" }
         let peak = samples.map(abs).max() ?? 0
-        if peak < 0.02 { return "没有听到声音" }
+        if peak < 0.01 { return "没有听到声音，靠近手机再读一遍" }
         if peak > 0.99 { return "声音太大（削波），离麦克风远一点" }
         let file = "take_\(Int(Date().timeIntervalSince1970)).wav"
         Self.writeWav(samples, to: folder.appendingPathComponent(file))

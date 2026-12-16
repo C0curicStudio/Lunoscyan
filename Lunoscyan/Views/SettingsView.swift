@@ -84,7 +84,7 @@ struct VoiceEnrollView: View {
     @State private var index = 0
     @State private var message: String?
     @State private var recording = false
-    @State private var useGlasses = true
+    @State private var useGlasses = false
     @State private var player: AVAudioPlayer?
 
     var body: some View {
@@ -100,7 +100,7 @@ struct VoiceEnrollView: View {
                         if let r = await speech.listen(preferGlasses: useGlasses && glasses.isReady, maxSeconds: 10) {
                             message = voice.addTake(samples: r.samples, phrase: phrase) ?? "✅ 已保存（识别为：\(r.text)）"
                             if message?.hasPrefix("✅") == true { index += 1 }
-                        } else { message = "没有录到" }
+                        } else { message = "没有录到：请在 设置 → 隐私 → 麦克风/语音识别 允许 Lunoscyan，再试一次" }
                         recording = false
                     }
                 }.disabled(recording)
@@ -169,10 +169,14 @@ struct AISettingsView: View {
                 if let p = (RemoteConfig.shared.presets + AIPreset.all).first(where: { $0.baseURL == settings.aiBaseURL }), !p.note.isEmpty {
                     Text(p.note).font(.caption).foregroundStyle(.secondary)
                 }
-                Button(testing ? "测试中…" : "测试连接") {
+                Button(testing ? "测试中…" : "测试并自动选模型") {
                     testing = true; testResult = nil
                     Task {
-                        do { testResult = "✅ " + (try await AIClient().send(history: [ChatMessage(role: .user, text: "用一句话回复：连接成功")], system: "简短回答")) }
+                        do {
+                            var note = ""
+                            if settings.aiProvider == "openai" && settings.aiModel.isEmpty { note = (try? await AIClient().autoConfigure()).map { $0 + "\n" } ?? "" }
+                            testResult = "✅ " + note + (try await AIClient().send(history: [ChatMessage(role: .user, text: "用一句话回复：连接成功")], system: "简短回答"))
+                        }
                         catch { testResult = "❌ " + error.localizedDescription }
                         testing = false
                     }

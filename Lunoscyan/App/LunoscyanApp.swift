@@ -47,6 +47,10 @@ struct RootView: View {
         .glassTabBehavior()
         .animation(.smooth(duration: 0.3), value: remote.tabs)
         .onChange(of: remote.tabs) { _, tabs in if !tabs.contains(tab) { tab = tabs.first ?? "settings" } }
+        // Glasses AI button → jump to the assistant.
+        .onReceive(GlassesManager.shared.wakeEvents.receive(on: RunLoop.main)) { _ in
+            if remote.tabs.contains("assistant") { withAnimation(.smooth) { tab = "assistant" } }
+        }
     }
 
     @ViewBuilder private func page(_ id: String) -> some View {

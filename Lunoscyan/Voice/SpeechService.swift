@@ -36,6 +36,9 @@ final class SpeechService: NSObject, ObservableObject {
 
     func cancelListening() { cancelRequested = true }
 
+    /// Set when on-device recognition fails (model not downloaded): later turns use Apple's server.
+    static var onDeviceFailed = false
+
     /// Listens until silence or `maxSeconds`. Returns the transcript and the 16 kHz samples heard.
     func listen(preferGlasses: Bool, maxSeconds: Double = 15) async -> (text: String, samples: [Float])? {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: settings.speechLocale)), recognizer.isAvailable else {
@@ -44,7 +47,7 @@ final class SpeechService: NSObject, ObservableObject {
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        if settings.onDeviceRecognition && recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        if settings.onDeviceRecognition && recognizer.supportsOnDeviceRecognition && !Self.onDeviceFailed { request.requiresOnDeviceRecognition = true }
         request.addsPunctuation = true
         // Personal vocabulary (names, school terms) helps the recognizer understand you.
         request.contextualStrings = settings.vocabulary + Assistant.shared.commands.flatMap(\.keywords)
@@ -62,7 +65,12 @@ final class SpeechService: NSObject, ObservableObject {
                     st.finalText = r.bestTranscription.formattedString
                     if r.isFinal { st.finished = true }
                 }
-                if error != nil { st.finished = true }
+                if let error {
+                    // Keep recording (voiceprint needs the audio even if recognition fails).
+                    Log.w("Speech", "识别出错：\(error.localizedDescription)")
+                    if request.requiresOnDeviceRecognition { SpeechService.onDeviceFailed = true }
+                    if st.heardVoice { st.finished = true }
+                }
             }
         }
 
@@ -76,7 +84,7 @@ final class SpeechService: NSObject, ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.level = rms
-                if rms > 0.02 { st.lastVoice = Date(); st.heardVoice = true }
+                if rms > 0.008 { st.lastVoice = Date(); st.heardVoice = true }
             }
             if buf.format.sampleRate == 16_000 {
                 let copy = Array(UnsafeBufferPointer(start: ch, count: n))
@@ -129,6 +137,8 @@ final class SpeechService: NSObject, ObservableObject {
         let s = AVAudioSession.sharedInstance()
         try s.setCategory(.playAndRecord, mode: .measurement, options: [.allowBluetooth, .defaultToSpeaker, .duckOthers])
         try s.setActive(true, options: .notifyOthersOnDeactivation)
+        // The glasses' Bluetooth headset mic is often silent: record with the iPhone's own mic.
+        if let builtIn = s.availableInputs?.first(where: { $0.portType == .builtInMic }) { try? s.setPreferredInput(builtIn) }
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)

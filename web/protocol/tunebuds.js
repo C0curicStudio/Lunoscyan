@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.0.1';
+  const VERSION = '1.1.0';
   const HEADER = 5;
   const DEFAULT_PACKET = 20;
 
@@ -295,6 +295,20 @@
     }
   }
 
+  function findIp(p) {
+    if (!p || p.length < 4) return null;
+    let t = '';
+    for (const b of p) t += (b >= 32 && b < 127) ? String.fromCharCode(b) : ' ';
+    const m = t.match(/(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{2,5}))?/);
+    if (m) return m[2] ? `${m[1]}:${m[2]}` : m[1];
+    // 4 raw bytes (+2 port) after a status byte, e.g. [0, 192, 168, 4, 1, 0x90, 0x1F]
+    if ((p.length === 5 || p.length === 7) && p[0] === 0 && (p[1] === 192 || p[1] === 172 || p[1] === 10)) {
+      const ipb = `${p[1]}.${p[2]}.${p[3]}.${p[4]}`;
+      return p.length === 7 ? `${ipb}:${p[5] | (p[6] << 8)}` : ipb;
+    }
+    return null;
+  }
+
   // ---- commands ------------------------------------------------------------------------------
   async function requestInfo(types) {
     const q = [];
@@ -401,8 +415,11 @@
     setStatus({ wifiState: null });
     let endpoint = null, wifiFailed = null, entered = false, dropped = false;
     const l = (f) => {
+      // Any frame carrying an IPv4 address (E7, EC, F2 …) is taken as the media server.
+      const ip = findIp(f.payload);
+      if (ip && endpoint === null) { endpoint = ip; log(`地址来自 ${hex(f.command)}：${ip}`); }
       if (f.type !== TYPE.notification) return;
-      if (f.command === CMD.fileManager) endpoint = str(f.payload);
+      if (f.command === CMD.fileManager && !ip) { const t = str(f.payload); if (t) endpoint = t; }
       if (f.command === CMD.wifiState) { const s = status(f.payload); if ([0, 4, 5].includes(s)) wifiFailed = s; }
       if (f.command === CMD.workState) {
         const s = status(f.payload);
