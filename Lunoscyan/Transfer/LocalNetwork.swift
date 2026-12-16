@@ -71,9 +71,20 @@ enum HotspotJoiner {
         } catch {
             let ns = error as NSError
             if ns.domain == NEHotspotConfigurationErrorDomain && ns.code == NEHotspotConfigurationError.alreadyAssociated.rawValue { return true }
-            Log.w("WiFi", "自动加入 \(ssid) 失败：\(error.localizedDescription)。请到 设置 → Wi-Fi 手动连接")
-            return false
+            Log.w("WiFi", "自动加入 \(ssid) 失败：\(error.localizedDescription)")
         }
+        // Some firmwares keep their own name (AiGlassDb_xxxx): join by prefix with the same password.
+        for prefix in ["AiGlass", "AIGlass"] where !password.isEmpty {
+            let c = NEHotspotConfiguration(ssidPrefix: prefix, passphrase: password, isWEP: false)
+            c.joinOnce = true
+            do { try await NEHotspotConfigurationManager.shared.apply(c); Log.i("WiFi", "已按前缀加入 \(prefix)*"); return true }
+            catch {
+                let ns = error as NSError
+                if ns.domain == NEHotspotConfigurationErrorDomain && ns.code == NEHotspotConfigurationError.alreadyAssociated.rawValue { return true }
+            }
+        }
+        Log.w("WiFi", "自动加入失败，请到 设置 → Wi-Fi 手动连接")
+        return false
     }
 
     static func leave(ssid: String) {

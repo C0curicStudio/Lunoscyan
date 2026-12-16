@@ -161,7 +161,7 @@ final class AppSettings: ObservableObject {
             "syncTimeOnConnect": true, "requestTimeoutSeconds": 10.0,
             "bleFastPhoto": true, "blePacketSizeOverride": 0, "blePhotoTimeout": 60.0, "blePhotoRetry": true,
             "strictPhotoEnd": false, "savePhotosToCameraRoll": false,
-            "wifiRoute": 0, "hotspotSSID": "", "glassesApSSID": "", "wifiModeOverride": -1, "wifiChannel": 0,
+            "wifiRoute": 1, "hotspotSSID": "", "glassesApSSID": "", "wifiModeOverride": -1, "wifiChannel": 0,
             "manualEndpoint": "", "fileManagerTimeout": 60.0, "downloadConcurrency": 3, "downloadRetries": 3,
             "resumeDownloads": true, "skipAlreadyDownloaded": true,
             "syncPhotosOverWifi": true, "syncVideosOverWifi": true, "syncAudioOverWifi": true, "smallestFirst": true,

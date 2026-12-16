@@ -45,6 +45,9 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Lunoscyan.app Payload/
+          # Ad-hoc sign with entitlements so Sideloadly keeps Hotspot Configuration (auto-join glasses Wi-Fi).
+          codesign --force --sign - --entitlements Lunoscyan/Resources/Lunoscyan.entitlements Payload/Lunoscyan.app
+          codesign -d --entitlements - Payload/Lunoscyan.app | head -20
           zip -qry Lunoscyan.ipa Payload
           ls -lh Lunoscyan.ipa
           test $(stat -f%z Lunoscyan.ipa) -gt 200000

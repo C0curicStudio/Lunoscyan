@@ -1,12 +1,1 @@
-{
-  "version": 1,
-  "notice": "",
-  "update": { "build": 0, "url": "https://github.com/C0curicStudio/Lunoscyan/actions", "note": "有新版本，点这里下载" },
-  "ui": {
-    "tabs": ["web:home", "assistant", "media", "modules", "settings"],
-    "showTabLabels": false,
-    "glass": true
-  },
-  "settings": {},
-  "presets": []
-}
+{"version": 2, "notice": "", "update": {"build": 0, "url": "https://github.com/C0curicStudio/Lunoscyan/actions", "note": "有新版本，点这里下载"}, "ui": {"tabs": ["web:home", "assistant", "media", "modules", "settings"], "showTabLabels": false, "glass": true}, "settings": {"wifiRoute": 1}, "presets": []}

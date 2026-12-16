@@ -335,8 +335,8 @@ struct TransferSettingsView: View {
 
             Section {
                 Picker("方式", selection: $settings.wifiRoute) {
-                    Text("眼镜连 iPhone 个人热点（推荐）").tag(0)
-                    Text("iPhone 连眼镜热点").tag(1)
+                    Text("眼镜连 iPhone 个人热点").tag(0)
+                    Text("iPhone 自动连眼镜热点（推荐，同原厂）").tag(1)
                 }
                 if settings.wifiRoute == 0 {
                     TextField("个人热点名称（设置 → 通用 → 关于本机 → 名称）", text: $settings.hotspotSSID).autocorrectionDisabled()
@@ -348,7 +348,7 @@ struct TransferSettingsView: View {
             } header: { Text("视频：本地网络") } footer: {
                 Text(settings.wifiRoute == 0
                      ? "同步时打开 设置 → 个人热点 →「允许其他人加入」，并在设置里打开「最大兼容性」。眼镜加入后就能高速下载，不消耗流量。"
-                     : "免费签名通常没有自动加入 Wi-Fi 的权限，需要你在 设置 → Wi-Fi 里手动连一次眼镜热点。")
+                     : "同步时会弹出「想要加入无线局域网」，点「加入」即可。如果没弹窗（签名没带热点权限），到 设置 → Wi-Fi 手动连眼镜热点。")
             }
 
             Section("空闲自动同步") {
